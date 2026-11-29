@@ -251,7 +251,10 @@ Two scripts in the project folder update the server:
 - `./deploy_server.sh` copies `frontend/` and `backend-node/`. It does not copy
   `frontend/scoring`, `node_modules`, `data`, or `.env`. It does not delete
   the files on the server that are not in the project. It then runs `npm ci`
-  on the server.
+  on the server. On the production server, `node_modules` is a link to the
+  shared folder `/home/workouts/node_modules`. Then the script does not run
+  `npm ci`, because `npm ci` deletes `node_modules`. If the dependencies
+  change, install them in the shared folder.
 - `./deploy_scoring.sh BUILD` copies only `frontend/scoring`. `BUILD` is the
   Flutter web build as a `.zip` file or as a folder. Make the build with
   `flutter build web --base-href /scoring/`. The script stops when the build

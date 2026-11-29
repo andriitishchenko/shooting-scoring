@@ -20,3 +20,11 @@ Apply these rules when you write:
 - Keep code, commands, API names, data fields, and exact product interface labels unchanged. Explain them in STE English.
 
 Do not claim that text complies with ASD-STE100 based only on how simple it looks. Check the text against the Issue 9 writing rules and dictionary when possible. If you cannot check a word or rule, use clear, direct English and identify the item that needs review.
+
+## The `frontend/scoring` folder
+
+`frontend/scoring` contains the build of a different project, Archery Scoring. That project has its own source code and its own deployment. Each new build replaces all files in this folder.
+
+- Do not review, change, fix, or delete the files in `frontend/scoring`.
+- Do not include `frontend/scoring` in code reviews, regression analysis, searches for defects, or commits.
+- If you find a defect in these files, do not fix it here. Tell the user. The user fixes it in the Archery Scoring project.

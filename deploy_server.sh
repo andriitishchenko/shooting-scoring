@@ -2,6 +2,7 @@
 # Update the Node.js server files and the frontend on the production server.
 # This script does not copy node_modules, data, .env, or frontend/scoring.
 # It does not delete the files on the server that are not in the project.
+# It runs `npm ci` on the server only when node_modules is not a link.
 # Use `./deploy_server.sh`. Add `--dry-run` to see the changes first.
 # Set DEPLOY_HOST, DEPLOY_KEY, and DEPLOY_DIR in the environment to change
 # the defaults.
@@ -35,6 +36,8 @@ rsync "${RSYNC_OPTIONS[@]}" --exclude /node_modules/ --exclude /data/ \
     backend-node/ "$DEPLOY_HOST:$DEPLOY_DIR/backend-node/"
 
 if [ "$DRY_RUN" = false ]; then
-    "${SSH_COMMAND[@]}" "$DEPLOY_HOST" "cd '$DEPLOY_DIR/backend-node' && npm ci --no-fund --no-audit"
+    # npm ci deletes node_modules. When node_modules is a link to a shared
+    # folder, other applications use that folder, so do not run npm ci.
+    "${SSH_COMMAND[@]}" "$DEPLOY_HOST" "cd '$DEPLOY_DIR/backend-node' && if [ -L node_modules ]; then echo 'node_modules is a link to a shared folder. npm ci did not run. Install new dependencies in that folder yourself.'; else npm ci --no-fund --no-audit; fi"
 fi
 echo "Done. Restart the site in the alwaysdata administration panel."
