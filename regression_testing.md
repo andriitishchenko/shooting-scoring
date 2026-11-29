@@ -89,6 +89,19 @@ npm run test:all
 | 5 | HOST → Settings → re-enable → Save | — |
 | 6 | CLIENT → refresh or wait for WS `refresh` event | **Add Participant** button appears |
 
+### 2.4 Number of lanes
+
+| Step | Action | Expected result |
+|------|--------|-----------------|
+| 1 | Create a new event. HOST → Settings | **Number of lanes** shows 28 |
+| 2 | CLIENT → enter the event code | The lane list shows lanes 1 to 28 |
+| 3 | HOST → Settings → set **Number of lanes** to 12 → Save | "Settings saved!" |
+| 4 | CLIENT → wait 3 seconds on the lane list | The list shows lanes 1 to 12. You do not enter the code again. |
+| 5 | HOST → Settings → enter 0, 1000, or 2.5 → Save | An error message shows. The value does not change. |
+| 6 | HOST → import a CSV file with a participant on lane 40 | **Number of lanes** shows 40. The CLIENT list shows lanes 1 to 40. |
+| 7 | HOST → import a CSV file with a participant on lane 7 | **Number of lanes** stays 40 |
+| 8 | HOST → set **Number of lanes** to 5 while a participant is on lane 40 | The CLIENT list shows lanes 1 to 40, because a lane with a participant always shows |
+
 ---
 
 ## 3. Distances
@@ -311,6 +324,18 @@ npm run test:all
 | 9a | Close the tab and open the page again | The list stays |
 | 10 | Tap **New** and confirm | The list goes, and the start screen shows. A reload now shows the start screen. |
 | 11 | Open the page on a phone (width 320, 375, and landscape 667x375) | All buttons show without a scroll of the page. The delete button is wide. The grid scrolls above the buttons. |
+
+---
+
+## 7b. Scoring application
+
+| Step | Action | Expected result |
+|------|--------|-----------------|
+| 1 | Open the home page on a phone (width 375) | The button **Scoring** shows below **PRACTICE** |
+| 2 | Tap **Scoring** | The address is `/scoring/`. The target list of Archery Scoring shows. |
+| 3 | Open `/scoring` without the last slash | The browser goes to `/scoring/` |
+| 4 | Open the browser console on `/scoring/` | No Content-Security-Policy error shows |
+| 5 | Open `/host.html` and look at the `Content-Security-Policy` header | The header does not have `wasm-unsafe-eval` |
 
 ---
 
