@@ -1,12 +1,29 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { startApp } from "./helpers.js";
 import { defaultPolicy } from "../src/config.js";
 
 const scoringRoot = new URL("../../frontend/scoring/", import.meta.url);
+// `frontend/scoring` is not in Git. Without the build, the checks of its files do not run.
+const build = { skip: fs.existsSync(new URL("index.html", scoringRoot)) ? false : "frontend/scoring is not installed" };
 
-test("the home page links to the separate Scoring application", async (t) => {
+// Find one file for each extension, so the check does not depend on the files of one build.
+function sampleFiles(extensions) {
+  const found = new Map();
+  for (const entry of fs.readdirSync(scoringRoot, { recursive: true, withFileTypes: true })) {
+    const extension = entry.isFile() ? entry.name.slice(entry.name.lastIndexOf(".")) : "";
+    if (extensions.includes(extension) && !found.has(extension)) {
+      const file = path.relative(fileURLToPath(scoringRoot), path.join(entry.parentPath, entry.name));
+      found.set(extension, file.split(path.sep).join("/"));
+    }
+  }
+  return found;
+}
+
+test("the home page links to the separate Scoring application", build, async (t) => {
   const { base } = await startApp(t);
   const home = await (await fetch(base)).text();
   assert.match(home, /<a[^>]+href="scoring\/"[^>]*>\s*Scoring\s*</);
@@ -27,20 +44,20 @@ test("the folder URL redirects with its query and uses only the same origin", as
   }
 });
 
-test("Flutter files, fonts, images, and WebAssembly have the required content types", async (t) => {
+test("Flutter files, fonts, images, and WebAssembly have the required content types", build, async (t) => {
   const { base } = await startApp(t);
+  const types = { ".ttf": "font/ttf", ".otf": "font/otf", ".jpg": "image/jpeg", ".png": "image/png" };
+  const samples = sampleFiles(Object.keys(types));
   const resources = [
     ["flutter_bootstrap.js", "text/javascript"],
     ["main.dart.js", "text/javascript"],
     ["app_shell.css", "text/css"],
     ["manifest.json", "application/json"],
     ["assets/FontManifest.json", "application/json"],
-    ["assets/fonts/fallback/Roboto-Regular.ttf", "font/ttf"],
-    ["assets/fonts/MaterialIcons-Regular.otf", "font/otf"],
-    ["assets/images/3d_buck.jpg", "image/jpeg"],
     ["canvaskit/canvaskit.wasm", "application/wasm"],
-    ["canvaskit/chromium/canvaskit.wasm", "application/wasm"],
+    ...[...samples].map(([extension, file]) => [file, types[extension]]),
   ];
+  assert.ok(samples.has(".ttf") && samples.has(".otf"), "the build has no font files");
   for (const [resource, type] of resources) {
     const response = await fetch(`${base}/scoring/${resource}`, { method: "HEAD" });
     assert.equal(response.status, 200, resource);
@@ -51,7 +68,7 @@ test("Flutter files, fonts, images, and WebAssembly have the required content ty
   assert.equal(WebAssembly.validate(wasm), true);
 });
 
-test("all referenced HTML, manifest, and Flutter font files are in the separate folder", () => {
+test("all referenced HTML, manifest, and Flutter font files are in the separate folder", build, () => {
   const html = fs.readFileSync(new URL("index.html", scoringRoot), "utf8");
   const references = [...html.matchAll(/(?:src|href)="([^"/][^"]*)"/g)].map(match => match[1]);
   const manifest = JSON.parse(fs.readFileSync(new URL("manifest.json", scoringRoot)));
@@ -59,12 +76,16 @@ test("all referenced HTML, manifest, and Flutter font files are in the separate 
   references.push(...manifest.icons.map(icon => icon.src));
   references.push(...fonts.flatMap(family => family.fonts.map(font => `assets/${font.asset}`)));
   for (const file of references) assert.ok(fs.existsSync(new URL(file, scoringRoot)), file);
-  assert.equal(manifest.start_url, "/scoring/");
-  assert.equal(manifest.scope, "/scoring/");
-  assert.equal(manifest.id, "/scoring/");
+  assert.match(html, /<base href="\/scoring\/">/);
+  // A relative manifest URL is relative to the manifest file. All values must stay in the application folder.
+  const manifestUrl = "https://example.test/scoring/manifest.json";
+  for (const key of ["start_url", "scope", "id"])
+    if (manifest[key] !== undefined) assert.equal(new URL(manifest[key], manifestUrl).pathname, "/scoring/", key);
   const bootstrap = fs.readFileSync(new URL("flutter_bootstrap.js", scoringRoot), "utf8");
   assert.match(bootstrap, /"useLocalCanvasKit":true/);
-  assert.match(bootstrap, /_flutter\.loader\.load\(\);\s*$/);
+  // The disabled Flutter service worker adds a wait of four seconds at startup.
+  const load = bootstrap.slice(bootstrap.lastIndexOf("_flutter.loader.load("));
+  assert.doesNotMatch(load, /serviceWorkerSettings/);
   assert.ok(fs.existsSync(new URL("main.dart.js", scoringRoot)));
 });
 

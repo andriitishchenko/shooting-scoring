@@ -6,22 +6,24 @@ The Node.js server serves this folder with the other frontend files.
 
 ## Build
 
-The imported archive is `archeryscoring-web.zip`, version `1.1.2`, build `1`.
-The archive has this SHA-256 value:
+Make the build with this command in the Flutter project:
 
-```text
-688bcdef242df1c9b53541cb916738e7b9a04765cda236de149bab1a87d7926f
+```bash
+flutter build web --base-href /scoring/
 ```
 
-The copy has three changes:
+The build must agree with these conditions:
 
 - `index.html` uses `<base href="/scoring/">`.
-- `manifest.json` uses `/scoring/` for its ID, start URL, and scope.
-- `flutter_bootstrap.js` does not register the disabled Flutter service worker.
-  This prevents a four-second wait at startup.
+- `manifest.json` uses a start URL in `/scoring/`. A relative value such as
+  `.` is correct, because it is relative to `/scoring/manifest.json`.
+- The `_flutter.loader.load` call in `flutter_bootstrap.js` does not have
+  `serviceWorkerSettings`. The disabled Flutter service worker adds a wait of
+  four seconds at startup.
 
-The copy does not contain the `.DS_Store` file from the archive.
-All other application files are included. The Dart application is unchanged.
+`deploy_scoring.sh` does a check of the base path and of the service worker
+setting. It stops when the build does not agree. It does not copy the
+`.DS_Store` and `.last_build_id` files.
 
 CanvasKit is the graphics runtime of this Flutter build. Its JavaScript and
 WebAssembly files load from `/scoring/canvaskit/`. The build includes Roboto.
@@ -37,6 +39,7 @@ WebAssembly, image blobs, and fallback fonts. Other pages keep their existing
 policy. An explicit `CONTENT_SECURITY_POLICY` setting has priority.
 
 Publish the updated server files and the complete `frontend/scoring` folder.
+Use `deploy_server.sh` and `deploy_scoring.sh`. See [SETUP.md](SETUP.md).
 Restart the Node.js server after you publish the server changes.
 A reverse proxy must forward `/scoring/` to the Node.js server.
 
@@ -44,6 +47,8 @@ A reverse proxy must forward `/scoring/` to the Node.js server.
 
 Run `npm run test:all` from `backend-node`.
 The added checks are in `backend-node/tests/scoring-app.test.js`.
+Git does not keep `frontend/scoring`. When this folder is not available, the
+tests skip the checks of the build files.
 Open the home page. Select **Scoring**. Check that the target list opens.
 
 ## Language review
