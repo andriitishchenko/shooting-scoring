@@ -234,6 +234,37 @@ ipconfig
 - Keep the data folder on persistent storage and make regular backups.
 - The examples for nginx and `systemd` are in [README.md](README.md#deployment).
 
+### Production server (alwaysdata)
+
+The production server is an alwaysdata account. The project is in
+`/home/workouts/archery/www`. This folder is not a Git repository. Copy the
+files with `rsync` from your computer.
+
+Connect with SSH:
+
+```bash
+ssh -i ~/.ssh/id_ed25519_alwaysdata -o IdentitiesOnly=yes workouts@ssh-workouts.alwaysdata.net
+```
+
+Two scripts in the project folder update the server:
+
+- `./deploy_server.sh` copies `frontend/` and `backend-node/`. It does not copy
+  `frontend/scoring`, `node_modules`, `data`, or `.env`. It does not delete
+  the files on the server that are not in the project. It then runs `npm ci`
+  on the server.
+- `./deploy_scoring.sh BUILD` copies only `frontend/scoring`. `BUILD` is the
+  Flutter web build as a `.zip` file or as a folder. Make the build with
+  `flutter build web --base-href /scoring/`. The script stops when the build
+  has a different base path or registers the Flutter service worker. The
+  script deletes the files on the server that are not in the build.
+
+Add `--dry-run` to a script to see the changes without a copy. To change the
+server, the key, or the folder, set `DEPLOY_HOST`, `DEPLOY_KEY`, or
+`DEPLOY_DIR`.
+
+After the update, restart the site in the alwaysdata administration panel.
+Do not delete `backend-node/data` on the server. It holds the event databases.
+
 ---
 
 ## Advanced settings
