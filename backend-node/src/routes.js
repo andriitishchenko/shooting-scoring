@@ -35,19 +35,31 @@ const EventUpdate = shape({
   status: optional(oneOf("created", "started", "finished")),
   shots_count: optional(shotsCount),
 });
-const DistanceCreate = shape({ title: text({ min: 1, max: 60 }), shots_count: optional(shotsCount, 30) });
+// Without `shots_count`, a new distance gets the shot count of the event.
+const DistanceCreate = shape({ title: text({ min: 1, max: 60 }), shots_count: optional(shotsCount) });
 const DistanceUpdate = shape({
   title: optionalText(60),
   shots_count: optional(shotsCount),
   status: optional(oneOf("pending", "active", "finished")),
 });
+// The leaderboard groups by gender and shooting type, so these values are lowercase.
+const category = (max) => {
+  const inner = optionalText(max);
+  return {
+    ...inner,
+    parse(value, path, errors) {
+      const result = inner.parse(value, path, errors);
+      return typeof result === "string" ? result.toLowerCase() : result;
+    },
+  };
+};
 const Participant = shape({
   name: text({ min: 1, max: 120 }),
   lane_number: integer({ min: 1, max: 999 }),
   shift: text({ min: 1, max: 4, upper: true }),
-  gender: optionalText(60),
+  gender: category(60),
   age_category: optionalText(60),
-  shooting_type: optionalText(60),
+  shooting_type: category(60),
   group_type: optionalText(60),
   personal_number: optionalText(32),
 });
@@ -77,6 +89,7 @@ const Replace = shape({ shots: list(Shot, { max: 300 }) }, (value, path, errors)
 
 const Empty = shape({});
 const ResetStatus = shape({ request_id: text({ min: 1, max: 128, trim: false }) });
+const ResetApprove = shape({ check_code: optional(text({ min: 1, max: 8 })) });
 
 const hostPassword = text({ min: 12, max: 64 });
 const viewerPassword = {
@@ -99,12 +112,19 @@ export const numberParams = {
 // ── Routes ───────────────────────────────────────────────────────────────────
 // A route has these options:
 //   auth    "host": the request needs a host session. "optional": the handler
-//           reads the session. "none": the route is public.
+//           reads the session. "reader": the route is public when the event has
+//           no viewer password. With a viewer password, it needs a session of
+//           the event. A lane session reads only the lane that `readerLane`
+//           gives. "none": the route is public.
 //   body    A schema for the JSON body.
 //   limit   The largest body, in bytes. The default is the global limit.
 //   query   The numbers in the query string, with their limits.
 //   handler `async (context)`. The result is the JSON answer. A handler that
 //           changes data does it in one synchronous transaction.
+// The lane of a participant, for the read check of a lane session.
+const laneOfParticipant = ({ db, params }) =>
+  db.get("SELECT lane FROM participants WHERE id = ?", params.participant_id)?.lane;
+
 export function buildRoutes({ pool, hasher, sessions, resets, creations, config, version }) {
   const router = new Router();
   const add = (method, pattern, options) => router.add(method, pattern, { auth: "none", ...options });
@@ -144,6 +164,8 @@ export function buildRoutes({ pool, hasher, sessions, resets, creations, config,
 
   // Participants
   add("GET", "/api/participants/:code", {
+    auth: "reader",
+    readerLane: ({ query }) => query.lane_number,
     query: { lane_number: { min: 1, max: 999 } },
     handler: ({ db, query }) => listParticipants(db, query.lane_number),
   });
@@ -174,11 +196,15 @@ export function buildRoutes({ pool, hasher, sessions, resets, creations, config,
     body: list(ResultCreate),
     handler: ({ db, auth, token, body }) => saveResults(db, auth, token, body),
   });
-  add("GET", "/api/results/:code/leaderboard", { handler: ({ db }) => leaderboard(db) });
+  add("GET", "/api/results/:code/leaderboard", { auth: "reader", handler: ({ db }) => leaderboard(db) });
   add("GET", "/api/results/:code/state/:participant_id", {
+    auth: "reader",
+    readerLane: laneOfParticipant,
     handler: ({ db, params }) => participantState(db, params.participant_id),
   });
   add("GET", "/api/results/:code/detail/:participant_id/:distance_id", {
+    auth: "reader",
+    readerLane: laneOfParticipant,
     handler: ({ db, params }) => distanceDetail(db, params.participant_id, params.distance_id),
   });
   add("PUT", "/api/results/:code/participant/:participant_id/distance/:distance_id", {
@@ -231,7 +257,12 @@ export function buildRoutes({ pool, hasher, sessions, resets, creations, config,
   add(
     "GET",
     "/api/sessions/:code/lanes",
-    host({ handler: ({ db }) => ({ ...sessions.listLanes(db), requests: resets.pending(db) }) }),
+    host({
+      handler: ({ db }) => {
+        const { requests, codes } = resets.pending(db);
+        return { ...sessions.listLanes(db), requests, request_codes: codes };
+      },
+    }),
   );
   add(
     "DELETE",
@@ -258,7 +289,11 @@ export function buildRoutes({ pool, hasher, sessions, resets, creations, config,
   add(
     "POST",
     "/api/sessions/:code/lane/:lane_number/reset-request/approve",
-    host({ handler: ({ db, params }) => resets.approve(db, params.lane_number) }),
+    host({
+      body: ResetApprove,
+      emptyBody: {},
+      handler: ({ db, params, body }) => resets.approve(db, params.lane_number, body.check_code),
+    }),
   );
   add(
     "POST",

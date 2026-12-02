@@ -19,7 +19,12 @@ function waitText(seconds) {
 }
 
 class APIClient {
-    constructor(baseURL) { this.baseURL = baseURL; }
+    constructor(baseURL) {
+        this.baseURL = baseURL;
+        // Gives the session for the reads of participants and results. When the
+        // event has a viewer password, these reads need a session. Each page sets it.
+        this.readSession = () => null;
+    }
 
     async request(endpoint, options = {}) {
         const controller = new AbortController();
@@ -139,7 +144,9 @@ class APIClient {
 
     async getParticipants(code, laneNumber = null) {
         const q = laneNumber !== null ? `?lane_number=${laneNumber}` : '';
-        return this.request(`/participants/${encodeURIComponent(code)}${q}`);
+        return this.request(`/participants/${encodeURIComponent(code)}${q}`, {
+            headers: this._sessionHeader(this.readSession())
+        });
     }
 
     async updateParticipant(code, participantId, participant) {
@@ -176,16 +183,22 @@ class APIClient {
         });
     }
 
-    async getParticipantState(code, participantId) {
-        return this.request(`/results/${encodeURIComponent(code)}/state/${participantId}`);
+    async getParticipantState(code, participantId, sessionId = this.readSession()) {
+        return this.request(`/results/${encodeURIComponent(code)}/state/${participantId}`, {
+            headers: this._sessionHeader(sessionId)
+        });
     }
 
     async getDistanceDetail(code, participantId, distanceId) {
-        return this.request(`/results/${encodeURIComponent(code)}/detail/${participantId}/${distanceId}`);
+        return this.request(`/results/${encodeURIComponent(code)}/detail/${participantId}/${distanceId}`, {
+            headers: this._sessionHeader(this.readSession())
+        });
     }
 
     async getLeaderboard(code) {
-        return this.request(`/results/${encodeURIComponent(code)}/leaderboard`);
+        return this.request(`/results/${encodeURIComponent(code)}/leaderboard`, {
+            headers: this._sessionHeader(this.readSession())
+        });
     }
 
     async deleteParticipantResults(code, participantId) {
@@ -268,11 +281,11 @@ class APIClient {
         });
     }
 
-    async approveLaneReset(code, laneNumber) {
+    async approveLaneReset(code, laneNumber, checkCode = null) {
         const sid = AppStorage.getHostSession();
         return this.request(`/sessions/${encodeURIComponent(code)}/lane/${laneNumber}/reset-request/approve`, {
             method: 'POST',
-            body: JSON.stringify({}),
+            body: JSON.stringify(checkCode ? { check_code: checkCode } : {}),
             headers: this._sessionHeader(sid)
         });
     }

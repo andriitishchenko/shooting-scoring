@@ -31,6 +31,19 @@ export function createApp(overrides = {}) {
   const config = loadConfig(settings);
   const log = customLog ?? createLogger(config.logLevel);
 
+  // A request with `X-Forwarded-For` from an address that is not trusted comes
+  // through a proxy, or the client wrote the header. Then all users of the proxy
+  // share one address and the login limits. Tell the operator one time for each address.
+  const warnedProxies = new Set();
+  function requestAddress(req) {
+    const peer = String(req.socket.remoteAddress || "").replace(/^::ffff:/, "");
+    if (req.headers["x-forwarded-for"] && !config.trustedProxies.includes(peer) && warnedProxies.size < 10 && !warnedProxies.has(peer)) {
+      warnedProxies.add(peer);
+      log.warn(`A request from ${peer} has X-Forwarded-For. If ${peer} is your proxy, add it to TRUSTED_PROXIES.`);
+    }
+    return clientAddress(req, config.trustedProxies);
+  }
+
   const hub = createHub({ log });
   const pool = new DatabasePool({
     dir: config.dataDir,
@@ -97,6 +110,7 @@ export function createApp(overrides = {}) {
       const token = req.headers["x-session-id"];
       const auth = db && route.auth !== "none" ? sessions.authenticate(db, token) : null;
       if (route.auth === "host") sessions.requireRole(auth, token, "host");
+      if (route.auth === "reader") sessions.requireReader(db, auth, () => route.readerLane?.({ db, params, query }));
       const result = await route.handler({
         db,
         params,
@@ -104,7 +118,7 @@ export function createApp(overrides = {}) {
         body,
         auth,
         token,
-        address: clientAddress(req, config.trustedProxies),
+        address: requestAddress(req),
       });
       send(res, 200, result);
     } finally {
@@ -179,6 +193,10 @@ export function createApp(overrides = {}) {
         waitMs: config.lockWaitMs,
         staleMs: config.lockStaleMs,
         heartbeatMs: config.lockBeatMs,
+        onLost: (pid) => {
+          log.error(`Another server (process ${pid}) took the data directory ${config.dataDir}. This server must stop.`);
+          server.emit("lock-lost");
+        },
       });
       try {
         await new Promise((resolve, reject) => {

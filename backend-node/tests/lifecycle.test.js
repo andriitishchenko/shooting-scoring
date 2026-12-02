@@ -10,8 +10,8 @@ import { createApp } from "../src/app.js";
 
 const entry = path.join(path.dirname(fileURLToPath(import.meta.url)), "../src/server.js");
 
-function start(t, dataDir, extra = {}) {
-  const child = spawn(process.execPath, [entry], {
+function start(t, dataDir, extra = {}, nodeArgs = []) {
+  const child = spawn(process.execPath, [...nodeArgs, entry], {
     env: { ...process.env, HOST: "127.0.0.1", PORT: "0", DATA_DIR: dataDir, PASSWORD_COST: "10", ...extra },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -53,6 +53,16 @@ test("the server process starts, prints its address, and stops cleanly on SIGTER
   assert.equal(answer.status, 200);
   child.kill("SIGTERM");
   assert.equal(await exited(child), 0);
+  assert.equal(fs.existsSync(path.join(dir, ".server.lock")), false);
+});
+
+test("an uncaught error stops the server with an exit code that is not 0", async (t) => {
+  const dir = tempDir(t);
+  const preload = path.join(path.dirname(entry), "../tests/fixtures/throw-later.mjs");
+  const { child, output, ready } = start(t, dir, {}, ["--import", preload]);
+  assert.ok((await ready) > 0, output.err);
+  assert.equal(await exited(child), 1);
+  assert.match(output.err, /uncaughtException/);
   assert.equal(fs.existsSync(path.join(dir, ".server.lock")), false);
 });
 

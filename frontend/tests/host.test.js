@@ -26,6 +26,7 @@ function createHostContext() {
             },
         },
         AppStorage: { getHostSession: () => 'host-token' },
+        api: {},
         alert() {},
         console: { warn() {} },
     });
@@ -145,6 +146,7 @@ test('host builds the QR code in the browser from the shared event URL', () => {
     const elements = {
         'qr-modal-body': {
             childElementCount: 0,
+            dataset: {},
             replaceChildren(child) { this.child = child; this.childElementCount = 1; },
         },
         'qr-modal': { classList: { remove() {} } },
@@ -163,6 +165,7 @@ test('host builds the QR code in the browser from the shared event URL', () => {
             createSvgTag: options => `<svg data-scalable="${options.scalable}"></svg>`,
         }),
         alert() { throw new Error('No alert expected'); },
+        api: {},
     });
     vm.runInContext(actionsScript, context, { filename: 'actions.js' });
     vm.runInContext(hostScript, context, { filename: 'host.js' });
@@ -174,6 +177,12 @@ test('host builds the QR code in the browser from the shared event URL', () => {
     assert.match(image.src, /^data:image\/svg\+xml;charset=utf-8,/);
     assert.equal(decodeURIComponent(image.src.split(',')[1]), '<svg data-scalable="true"></svg>');
     assert.equal(image.title, 'scan to open client');
+
+    // The same event uses the made code. A login to another event on the same page makes a new code.
+    vm.runInContext("showQR('viewer')", context);
+    assert.equal(encoded.length, 1);
+    vm.runInContext("currentCode = 'XYZ789'; showQR('viewer')", context);
+    assert.deepEqual(encoded, ['https://scores.example/viewer.html?code=ABC123', 'https://scores.example/viewer.html?code=XYZ789']);
 });
 
 test('a correction of the host keeps each series ordered from the highest to the lowest', async () => {

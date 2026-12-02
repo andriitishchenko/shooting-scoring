@@ -149,6 +149,11 @@ test("the shot count of the event can change", async (t) => {
   assert.equal((await request("PATCH", `/api/events/${code}`, { shots_count: 40 }, host)).status, 200);
   assert.equal((await request("GET", `/api/events/${code}`)).data.shots_count, 40);
   assert.equal((await request("PATCH", `/api/events/${code}`, { shots_count: 0 }, host)).status, 422);
+  // A new distance without its own shot count gets the shot count of the event.
+  const added = await request("POST", `/api/distances/${code}`, { title: "Second" }, host);
+  assert.equal(added.data.shots_count, 40);
+  const own = await request("POST", `/api/distances/${code}`, { title: "Third", shots_count: 12 }, host);
+  assert.equal(own.data.shots_count, 12);
 });
 
 test("changing an event needs a valid host session", async (t) => {

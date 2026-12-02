@@ -16,10 +16,12 @@ export function createDistance(db, { title, shots_count }) {
   return db.tx(() => {
     requireOpenEvent(db);
     const order = db.get("SELECT COALESCE(MAX(sort_order), -1) + 1 AS value FROM distances").value;
+    // The shot count of the event is the default for a new distance.
+    const shots = shots_count ?? db.get("SELECT shots_count FROM event").shots_count;
     const { lastInsertRowid } = db.run(
       "INSERT INTO distances (title, shots_count, sort_order) VALUES (?, ?, ?)",
       title,
-      shots_count,
+      shots,
       order,
     );
     db.notify({ type: "refresh" });

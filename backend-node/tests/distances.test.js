@@ -21,12 +21,12 @@ test("the host adds, renames, and deletes a pending distance", async (t) => {
   assert.equal((await request("GET", url())).data.length, 1);
 });
 
-test("a new distance gets the next sort order and the default shot count", async (t) => {
+test("a new distance gets the next sort order and the shot count of the event", async (t) => {
   const { request, url, host } = await setup(t);
   await request("POST", url(), { title: "B" }, host);
-  await request("POST", url(), { title: "C" }, host);
+  await request("POST", url(), { title: "C", shots_count: 30 }, host);
   const list = (await request("GET", url())).data;
-  assert.deepEqual(list.map((d) => [d.sort_order, d.shots_count]), [[0, 9], [1, 30], [2, 30]]);
+  assert.deepEqual(list.map((d) => [d.sort_order, d.shots_count]), [[0, 9], [1, 9], [2, 30]]);
 });
 
 for (const [name, body] of [

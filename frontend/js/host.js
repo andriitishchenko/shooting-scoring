@@ -10,6 +10,8 @@ let allResults         = {};
 // detail modal context (stored in closure, not DOM)
 let _detailContext = null;
 let _detailSaving = false;
+// The reads of participants and results use the host session.
+api.readSession = () => AppStorage.getHostSession();
 
 // ============================================================
 // INIT
@@ -43,6 +45,8 @@ window.addEventListener('DOMContentLoaded', () => {
         el.addEventListener('touchstart', (e) => {
             e.preventDefault();
             _didTouch = true;
+            // A touch screen has no hover. The focus shows a blurred password.
+            el.focus({ preventScroll: true });
             copyToClipboard(getText(), id, msg);
         }, { passive: false });
         el.addEventListener('click', () => {
@@ -146,6 +150,8 @@ function _connectWS() {
 function _sessionEnded() {
     if (wsClient) wsClient.disconnect();
     AppStorage.clearHostSession();
+    // The password can be old now (another device changed it). Do not show it again.
+    AppStorage.clearHostPassword();
     document.getElementById('admin-screen').classList.add('hidden');
     document.getElementById('code-screen').classList.remove('hidden');
     document.getElementById('code-input').value = currentCode ?? '';
@@ -321,7 +327,8 @@ function csvField(s) {
 
 async function addDistance() {
     try {
-        await api.addDistance(currentCode, { title: `Distance ${currentDistances.length + 1}`, shots_count: 30 });
+        // The server uses the shot count of the event.
+        await api.addDistance(currentCode, { title: `Distance ${currentDistances.length + 1}` });
         await loadDistances();
     } catch (err) { alert(err.message); }
 }
@@ -336,18 +343,32 @@ async function updateDistTitle(distId, newTitle) {
     } catch (err) { alert(err.message); }
 }
 
+// Quick clicks count from the last requested value. The requests go one after the other.
+const _shotRequests = new Map(); // distance id -> { value, queue }
 async function changeShots(distId, delta) {
     const d = currentDistances.find(x => x.id === distId);
     if (!d) return;
+    const entry = _shotRequests.get(distId) ?? { value: d.shots_count, queue: Promise.resolve() };
     // The server allows 1 to 300 shots. A cap of 200 cut a longer distance back to 200.
-    const newCount = Math.max(1, Math.min(300, d.shots_count + delta));
-    if (newCount === d.shots_count) return;
-    try {
-        await api.updateDistance(currentCode, distId, { shots_count: newCount });
-        d.shots_count = newCount;
-        const el = document.getElementById(`shots-val-${distId}`);
-        if (el) el.textContent = newCount;
-    } catch (err) { alert(err.message); }
+    const newCount = Math.max(1, Math.min(300, entry.value + delta));
+    if (newCount === entry.value) return;
+    entry.value = newCount;
+    _shotRequests.set(distId, entry);
+    const el = document.getElementById(`shots-val-${distId}`);
+    if (el) el.textContent = newCount;
+    const task = entry.queue.then(async () => {
+        try {
+            await api.updateDistance(currentCode, distId, { shots_count: newCount });
+            d.shots_count = newCount;
+        } catch (err) {
+            alert(err.message);
+            entry.value = d.shots_count;
+            if (el) el.textContent = d.shots_count;
+        }
+    });
+    entry.queue = task;
+    await task;
+    if (_shotRequests.get(distId) === entry && entry.queue === task) _shotRequests.delete(distId);
 }
 
 async function startDistance(distId) {
@@ -394,7 +415,7 @@ async function loadParticipants() {
         if (request !== _participantsRequest) return;
         allParticipants = parts;
         const requests = lanesResp.requests || {};
-        renderParticipants(allParticipants, lanesResp.lanes || [], lanesResp.passwords || {}, requests);
+        renderParticipants(allParticipants, lanesResp.lanes || [], lanesResp.passwords || {}, requests, lanesResp.request_codes || {});
         _updateResetBanner(requests);
     } catch (err) {
         if (request !== _participantsRequest) return;
@@ -414,7 +435,7 @@ function _updateResetBanner(requests) {
     banner.classList.toggle('hidden', lanes.length === 0);
 }
 
-function renderParticipants(participants, sessionLanes = [], passwords = {}, requests = {}) {
+function renderParticipants(participants, sessionLanes = [], passwords = {}, requests = {}, requestCodes = {}) {
     const container = document.getElementById('participants-container');
 
     // Merge participant lanes with session-only lanes
@@ -438,12 +459,12 @@ function renderParticipants(participants, sessionLanes = [], passwords = {}, req
             ? '<span class="lane-session-active" title="Active session">🔑</span>'
             : '';
         const passwordTag = passwords[lane]
-            ? `<span class="lane-password" title="Double-click to copy" data-dblclick="copyLanePassword" data-args="${escHtml(JSON.stringify([passwords[lane]]))}">${escHtml(passwords[lane])}</span>`
+            ? `<span class="lane-password" tabindex="0" title="Double-click to copy" data-dblclick="copyLanePassword" data-args="${escHtml(JSON.stringify([passwords[lane]]))}">${escHtml(passwords[lane])}</span>`
             : '';
         const requestBox = requests[lane]
             ? `<span class="lane-request-box">
-                   <span class="lane-request" title="Asked at ${escHtml(requests[lane])}">🔔 Reset requested</span>
-                   <button class="btn btn-sm btn-success" data-click="approveLaneReset" data-args="[${lane}]">Approve</button>
+                   <span class="lane-request" title="Asked at ${escHtml(requests[lane])}. Approve only when the device shows the same code.">🔔 Reset requested${requestCodes[lane] ? ` · code <strong class="lane-request-code">${escHtml(requestCodes[lane])}</strong>` : ''}</span>
+                   <button class="btn btn-sm btn-success" data-click="approveLaneReset" data-args="${escHtml(JSON.stringify([lane, requestCodes[lane] ?? null]))}">Approve</button>
                    <button class="btn btn-sm btn-secondary" data-click="denyLaneReset" data-args="[${lane}]">Deny</button>
                </span>`
             : '';
@@ -488,10 +509,11 @@ function renderParticipants(participants, sessionLanes = [], passwords = {}, req
 }
 
 // The host approves the request of a lane. The lane gets a new password. The old sessions end.
-async function approveLaneReset(lane) {
-    if (!confirm(`Approve the password reset for Lane ${lane}?\n\nThe devices that use this lane now are disconnected. The device that asked gets a new password.`)) return;
+async function approveLaneReset(lane, checkCode = null) {
+    const check = checkCode ? `\n\nApprove only when the device shows the code ${checkCode}.` : '';
+    if (!confirm(`Approve the password reset for Lane ${lane}?${check}\n\nThe devices that use this lane now are disconnected. The device that asked gets a new password.`)) return;
     try {
-        await api.approveLaneReset(currentCode, lane);
+        await api.approveLaneReset(currentCode, lane, checkCode);
         await loadParticipants();
         alert(`Lane ${lane} has a new password. The password shows next to the lane.`);
     } catch (err) { alert('Error: ' + err.message); }
@@ -530,29 +552,55 @@ function editParticipant(pid) {
     if (currentEventData?.status !== 'created') return;
     const p = allParticipants.find(x => x.id === pid);
     if (!p) return;
+    _removeExtraOptions();
     document.getElementById('modal-title').textContent = 'Edit Participant';
     document.getElementById('submit-participant-btn').textContent = 'Update Participant';
     document.getElementById('edit-participant-id').value = pid;
     document.getElementById('p-name').value = p.name;
     document.getElementById('p-lane').value = p.lane_number;
     document.getElementById('p-shift').value = p.shift;
-    document.getElementById('p-gender').value = p.gender || '';
+    _selectValue('p-gender', p.gender);
     document.getElementById('p-age-category').value = p.age_category || '';
-    document.getElementById('p-shooting-type').value = p.shooting_type || '';
+    _selectValue('p-shooting-type', p.shooting_type);
     document.getElementById('p-group').value = p.group_type || '';
     document.getElementById('p-number').value = p.personal_number || '';
     document.getElementById('participant-modal').classList.remove('hidden');
     setTimeout(() => document.getElementById('p-name').focus(), 100);
 }
 
+// Show a saved value in a list. A value that is not in the list (from an older
+// import) gets its own option, so that a save does not clear it.
+function _removeExtraOptions() {
+    document.querySelectorAll('#participant-form option[data-extra]').forEach(option => option.remove());
+}
+
+function _selectValue(id, value) {
+    const select = document.getElementById(id);
+    if (value && ![...select.options].some(option => option.value === value)) {
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = value;
+        option.dataset.extra = 'true';
+        select.appendChild(option);
+    }
+    select.value = value || '';
+}
+
 function closeParticipantModal() {
+    _removeExtraOptions();
     document.getElementById('participant-modal').classList.add('hidden');
     document.getElementById('participant-form').reset();
     document.getElementById('edit-participant-id').value = '';
 }
 
+let _participantSubmitting = false;
 async function submitParticipant(e) {
     e.preventDefault();
+    // A double click or Enter and a click must not add the participant two times.
+    if (_participantSubmitting) return;
+    _participantSubmitting = true;
+    const button = document.getElementById('submit-participant-btn');
+    if (button) button.disabled = true;
     const pid = document.getElementById('edit-participant-id').value;
     const data = {
         name:            document.getElementById('p-name').value,
@@ -571,6 +619,10 @@ async function submitParticipant(e) {
         await loadParticipants();
         alert(pid ? 'Participant updated!' : 'Participant added!');
     } catch (err) { alert('Error: ' + err.message); }
+    finally {
+        _participantSubmitting = false;
+        if (button) button.disabled = false;
+    }
 }
 
 async function removeParticipant(pid) {
@@ -585,12 +637,14 @@ async function removeParticipant(pid) {
 // ============================================================
 // SETTINGS
 // ============================================================
+let _viewerPasswordConfigured = false;
 async function openSettingsModal() {
     try {
         const props = await api.getProperties(currentCode);
         document.getElementById('setting-host-pw').value = '';
         document.getElementById('setting-viewer-pw').value = '';
         document.getElementById('setting-viewer-public').checked = !props.viewer_password_configured;
+        _viewerPasswordConfigured = props.viewer_password_configured === true;
         document.getElementById('setting-allow-add').checked = props.client_allow_add_participant !== false;
         document.getElementById('setting-lane-count').value = props.lane_count ?? CONFIG.LANE_COUNT;
     } catch (err) {
@@ -622,10 +676,13 @@ async function saveSettings() {
         };
         if (hostPw) updates.host_password = hostPw;
         if (viewerPw) updates.viewer_password = viewerPw;
-        else if (document.getElementById('setting-viewer-public').checked) updates.viewer_password = '';
+        // Remove the password only when one exists. The server ends the viewer sessions then.
+        else if (document.getElementById('setting-viewer-public').checked && _viewerPasswordConfigured) updates.viewer_password = '';
 
         await api.updateProperties(currentCode, updates);
         if (hostPw) AppStorage.saveHostPassword(hostPw);
+        if (viewerPw) _viewerPasswordConfigured = true;
+        else if (updates.viewer_password === '') _viewerPasswordConfigured = false;
         _updateHeaderDisplay();
         // Notify all clients to re-fetch public properties (allow_add may have changed)
         closeSettingsModal();
@@ -934,8 +991,19 @@ async function importCSV(event) {
     }
 }
 
+// Excel reads a CSV file with the list separator of the computer. A language that
+// writes decimals with a comma (for example German or Ukrainian) uses ";". The
+// export uses the same separator and decimal mark as the language of the browser.
+function _csvFormat() {
+    let decimal = '.';
+    try { decimal = (1.5).toLocaleString(navigator.language || undefined).includes(',') ? ',' : '.'; }
+    catch (e) { /* Unknown language: use the comma format. */ }
+    return { separator: decimal === ',' ? ';' : ',', decimal };
+}
+
 async function exportCSV() {
     try {
+        const { separator: sep, decimal } = _csvFormat();
         const [participants, leaderboard] = await Promise.all([
             api.getParticipants(currentCode),
             api.getLeaderboard(currentCode)
@@ -953,12 +1021,12 @@ async function exportCSV() {
 
         // Only export distances that are active or finished
         const exportDists = currentDistances.filter(d => d.status === 'active' || d.status === 'finished');
-        const distHeaders = exportDists.map(d => csvField(d.title)).join(',');
+        const distHeaders = exportDists.map(d => csvField(d.title)).join(sep);
         const hasDists    = exportDists.length > 0;
 
-        let csv = 'Rank,Name,Lane,Shift,Gender,BowType,Group,AgeCategory,PersonalNo';
-        if (hasDists) csv += ',' + distHeaders;
-        csv += ',Total,Avg,X,10\n';
+        let csv = ['Rank', 'Name', 'Lane', 'Shift', 'Gender', 'BowType', 'Group', 'AgeCategory', 'PersonalNo'].join(sep);
+        if (hasDists) csv += sep + distHeaders;
+        csv += ['', 'Total', 'Avg', 'X', '10'].join(sep) + '\n';
 
         // ALL participants sorted by lane then shift — unscored rows included
         const sorted = [...participants].sort((a, b) =>
@@ -972,16 +1040,16 @@ async function exportCSV() {
 
             let distCols = '';
             if (hasDists) {
-                distCols = ',' + exportDists.map(d => {
+                distCols = sep + exportDists.map(d => {
                     if (!entry) return '';
                     const ds = (entry.distance_scores || []).find(s => s.distance_id === d.id);
                     return ds && ds.score !== null ? ds.score : '';
-                }).join(',');
+                }).join(sep);
             }
 
             const rank  = entry ? rankMap[p.id] : '';
             const total = entry ? entry.total_score : '';
-            const avg   = (entry && entry.avg_score > 0) ? entry.avg_score.toFixed(2) : '';
+            const avg   = (entry && entry.avg_score > 0) ? entry.avg_score.toFixed(2).replace('.', decimal) : '';
             const xCnt  = entry ? entry.x_count  : '';
             const tenCt = entry ? entry.ten_count : '';
 
@@ -995,7 +1063,7 @@ async function exportCSV() {
                 csvField(p.group_type),
                 csvField(p.age_category),
                 csvField(p.personal_number),
-            ].join(',') + distCols + `,${total},${avg},${xCnt},${tenCt}\n`;
+            ].join(sep) + distCols + ['', total, avg, xCnt, tenCt].join(sep) + '\n';
         }
 
         // BOM for Excel UTF-8 recognition
@@ -1048,7 +1116,8 @@ function copyLink(role) {
 function showQR(role="viewer") {
     const modal    = document.getElementById('qr-modal');
     const body     = document.getElementById('qr-modal-body');
-    if (body.childElementCount == 0){
+    // Make the code again when the event changes (a new login on the same page).
+    if (body.dataset.code !== currentCode) {
         if (typeof qrcode !== 'function') { alert('The QR generator is not available. Use the copy link button.'); return; }
         const base = window.location.href.replace(/\/[^/]*(\?.*)?$/, '/');
         const url  = `${base}${role}.html?code=${currentCode}`;
@@ -1060,6 +1129,7 @@ function showQR(role="viewer") {
         image.alt = '';
         image.title = 'scan to open client';
         body.replaceChildren(image);
+        body.dataset.code = currentCode;
     }
     modal.classList.remove('hidden');
 }

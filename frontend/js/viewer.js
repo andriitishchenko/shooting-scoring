@@ -11,6 +11,8 @@ let retryTimer      = null;
 let reloginTimer    = null;
 let renderTimer     = null;
 let socket          = null;
+// With a viewer password, the reads of participants and results need the viewer session.
+api.readSession = () => AppStorage.getViewerSession();
 
 function _clearTimers() {
     clearInterval(refreshInterval);
@@ -122,7 +124,8 @@ function _showPasswordScreen() {
 
 async function submitViewerPassword() {
     const code  = _pendingCode;
-    const pw    = document.getElementById('viewer-pw-input').value;
+    // The server removes the spaces around a new password. A phone keyboard can add one.
+    const pw    = document.getElementById('viewer-pw-input').value.trim();
     const errEl = document.getElementById('viewer-pw-error');
     errEl.classList.add('hidden');
     try {
@@ -188,6 +191,14 @@ async function _loadAndRender() {
         }
     } catch (err) {
         console.error('Viewer error:', err);
+        // The session ended (for example, the host set a viewer password). Log in again.
+        // Forget the session first. Otherwise the login gives the same session again.
+        if (err.status === 401) {
+            const code = currentCode;
+            _clearTimers();
+            AppStorage.clearViewerSession();
+            return _relogin(code);
+        }
         clearTimeout(retryTimer);
         retryTimer = setTimeout(() => { retryTimer = null; _loadAndRender(); }, 15000);
     }

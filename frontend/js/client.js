@@ -32,6 +32,8 @@ let reconcileQueue = Promise.resolve();
 let scoreOpenVersion = 0;
 const scoreVersions = new Map();
 const _scoreVersion = (code, participantId) => scoreVersions.get(`${code}:${participantId}`) || 0;
+// With a viewer password, the reads of participants and results need the lane session.
+api.readSession = () => (currentCode && currentLane ? AppStorage.getLaneSession(currentLane, currentCode) : null);
 
 function _notice(message, recovery = false) {
     const notice = document.getElementById('client-notice');
@@ -142,12 +144,12 @@ function _bindClientControls() {
 
 async function _initConnections() {
     const context = _context();
-    const [event, loadedDistances, properties, everyone] = await Promise.all([
-        api.getEvent(context.code), api.getDistances(context.code), api.getPublicProperties(context.code),
-        api.getParticipants(context.code).catch(() => [])
+    const [event, loadedDistances, properties] = await Promise.all([
+        api.getEvent(context.code), api.getDistances(context.code), api.getPublicProperties(context.code)
     ]);
     if (!_isCurrent(context)) return;
-    laneCount = Math.max(0, ...everyone.map(participant => participant.lane_number));
+    // The lane screen does not read the participants. A viewer password can close them.
+    laneCount = properties.highest_lane ?? 0;
     eventData = event;
     distances = loadedDistances;
     allowAddParticipant = properties.client_allow_add_participant !== false;
@@ -226,12 +228,10 @@ function _watchLaneList(context) {
     _stopLaneListWatch();
     laneListTimer = setTimeout(async () => {
         try {
-            const [properties, everyone] = await Promise.all([
-                api.getPublicProperties(context.code), api.getParticipants(context.code)
-            ]);
+            const properties = await api.getPublicProperties(context.code);
             if (laneListTimer === null || !_isCurrent(context)) return;
             const lanes = properties.lane_count ?? CONFIG.LANE_COUNT;
-            const highest = Math.max(0, ...everyone.map(participant => participant.lane_number));
+            const highest = properties.highest_lane ?? 0;
             if (lanes !== configuredLanes || highest !== laneCount) {
                 configuredLanes = lanes;
                 laneCount = highest;
@@ -365,15 +365,23 @@ function _stopResetWatch(forget = false) {
     resetWatch = null;
 }
 
-function _watchReset(context, lane, id, firstDelay = CONFIG.RESET_POLL_MS) {
+// The host compares this code with the code in the host panel before approving.
+function _waitingMessage(checkCode) {
+    return checkCode
+        ? `Waiting for the host to approve the reset. Show the code ${checkCode} to the host.`
+        : 'Waiting for the host to approve the reset…';
+}
+
+function _watchReset(context, lane, id, firstDelay = CONFIG.RESET_POLL_MS, checkCode = null) {
     _stopResetWatch();
     const watch = resetWatch = { context, lane, id, timer: null };
-    _setResetState('waiting', 'Waiting for the host to approve the reset…');
+    _setResetState('waiting', _waitingMessage(checkCode));
     const poll = async () => {
         if (resetWatch !== watch || !_isCurrent(context)) return;
         try {
             const result = await api.laneResetStatus(context.code, lane, id);
             if (resetWatch !== watch || !_isCurrent(context)) return;
+            if (result.status === 'pending' && result.check_code) _setResetState('waiting', _waitingMessage(result.check_code));
             if (result.status === 'approved') {
                 _stopResetWatch(true);
                 // The lane gets the new password like on the first entry.
@@ -410,7 +418,7 @@ async function requestLaneReset() {
         // Save the request also when the user left the screen. The page continues to wait when the lane opens again.
         AppStorage.saveResetRequest(context.code, lane, result.request_id);
         if (!_isCurrent(context)) return;
-        _watchReset(context, lane, result.request_id);
+        _watchReset(context, lane, result.request_id, CONFIG.RESET_POLL_MS, result.check_code);
     } catch (error) {
         if (_isCurrent(context)) _setResetState('idle', error.message);
     } finally {
@@ -999,7 +1007,7 @@ async function _saveCurrentResults() {
         );
         if (result.cleared) {
             try {
-                const fresh = await api.getParticipantState(code, participantId);
+                const fresh = await api.getParticipantState(code, participantId, sessionId);
                 if (currentCode === code && currentLane === lane && _scoreVersion(code, participantId) === version) {
                     AppStorage.saveParticipantState(participantId, _mergePendingResults(participantId, fresh));
                 }

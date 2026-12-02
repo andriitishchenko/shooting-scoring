@@ -251,6 +251,77 @@ test('host settings read and write the allow-add flag as a boolean', async () =>
     assert.equal(saved.length, count);
 });
 
+test('a settings save in public mode does not send a removal of the viewer password', async () => {
+    const saved = [];
+    const { b } = hostContext({
+        async getProperties() { return { viewer_password_configured: false, client_allow_add_participant: true, lane_count: 28 }; },
+        async updateProperties(code, update) { saved.push(JSON.parse(JSON.stringify(update))); return {}; },
+    });
+    await b.run('openSettingsModal()');
+    assert.equal(b.get('setting-viewer-public').checked, true);
+    b.get('setting-lane-count').value = '30';
+    await b.run('saveSettings()');
+    assert.deepEqual(saved.at(-1), { client_allow_add_participant: true, lane_count: 30 });
+});
+
+test('a settings save removes a viewer password that exists when public mode is selected', async () => {
+    const saved = [];
+    const { b } = hostContext({
+        async getProperties() { return { viewer_password_configured: true, client_allow_add_participant: true, lane_count: 28 }; },
+        async updateProperties(code, update) { saved.push(JSON.parse(JSON.stringify(update))); return {}; },
+    });
+    await b.run('openSettingsModal()');
+    b.get('setting-viewer-public').checked = true;
+    await b.run('saveSettings()');
+    assert.equal(saved.at(-1).viewer_password, '');
+    await b.run('saveSettings()');
+    assert.equal('viewer_password' in saved.at(-1), false);
+});
+
+test('a double submit of the host participant form adds one participant', async () => {
+    let added = 0, finish;
+    const { b } = hostContext({
+        async addParticipant() { added++; await new Promise(resolve => { finish = resolve; }); return { id: 1 }; },
+    });
+    b.get('p-name').value = 'Anna';
+    b.get('p-lane').value = '60';
+    b.get('p-shift').value = 'a';
+    const event = { preventDefault() {} };
+    b.context.__event = event;
+    const first = b.run('submitParticipant(__event)');
+    const second = b.run('submitParticipant(__event)');
+    await second;
+    finish();
+    await first;
+    assert.equal(added, 1);
+    assert.equal(b.get('submit-participant-btn').disabled, false);
+});
+
+test('quick clicks on the shot count send each step in order', async () => {
+    const sent = [];
+    const { b } = hostContext({
+        async updateDistance(code, id, data) { await new Promise(resolve => setTimeout(resolve, 5)); sent.push(data.shots_count); return {}; },
+    });
+    b.run(`currentDistances = [{ id: 7, status: 'pending', shots_count: 30 }];`);
+    await Promise.all([b.run('changeShots(7, 1)'), b.run('changeShots(7, 1)'), b.run('changeShots(7, 1)')]);
+    assert.deepEqual(sent, [31, 32, 33]);
+    assert.equal(b.run('currentDistances[0].shots_count'), 33);
+});
+
+test('the lane session of one event does not replace the session of another event', () => {
+    const { b } = hostContext();
+    b.storage.saveEventCode('EVENTA', 'client');
+    b.storage.saveLaneSession(3, 'token-a');
+    b.storage.saveEventCode('EVENTB', 'client');
+    b.storage.saveLaneSession(3, 'token-b');
+    assert.equal(b.storage.getLaneSession(3), 'token-b');
+    b.storage.saveEventCode('EVENTA', 'client');
+    assert.equal(b.storage.getLaneSession(3), 'token-a');
+    b.storage.clearLaneSession(3);
+    assert.equal(b.storage.getLaneSession(3), null);
+    assert.equal(b.storage.getLaneSession(3, 'EVENTB'), 'token-b');
+});
+
 function hostSocket(b) {
     b.context.WSClient = class {
         constructor(code, session) { this.code = code; this.session = session; this.handlers = {}; this.stopped = false; globalThis.__host_ws = this; }
@@ -414,6 +485,26 @@ test('the host export uses the same ranking', async () => {
     assert.deepEqual(['More tens', 'More X', 'Plain', 'Same as plain'].map(rankOf), ['1', '2', '3', '3']);
 });
 
+test('the host export uses semicolons and a decimal comma for a language with a decimal comma', async () => {
+    const exportWith = async language => {
+        let blob;
+        const { b } = hostContext({
+            async getParticipants() { return [{ id: 1, name: 'Müller; Anna', lane_number: 1, shift: 'A' }]; },
+            async getLeaderboard() { return { female_recurve: [{ id: 1, name: 'Müller; Anna', total_score: 19, avg_score: 9.5, x_count: 1, ten_count: 1, distance_scores: [] }] }; },
+        });
+        b.context.navigator.language = language;
+        b.context.URL = { createObjectURL: value => { blob = value; return 'blob:x'; }, revokeObjectURL() {} };
+        await b.run('exportCSV()');
+        return (await blob.text()).replace('\uFEFF', '').trim().split('\n');
+    };
+    const german = await exportWith('de-DE');
+    assert.match(german[0], /^Rank;Name;Lane;Shift;.*;Total;Avg;X;10$/);
+    assert.equal(german[1], '1;"Müller; Anna";1;"A";"";"";"";"";"";19;9,50;1;1');
+    const english = await exportWith('en-US');
+    assert.match(english[0], /^Rank,Name,Lane,Shift,.*,Total,Avg,X,10$/);
+    assert.equal(english[1], '1,"Müller; Anna",1,"A","","","","","",19,9.50,1,1');
+});
+
 test('the host sees the lane password next to the lane, and only for lanes that have one', () => {
     const { b } = hostContext();
     b.run(`currentEventData = { status: 'created' };`);
@@ -423,6 +514,7 @@ test('the host sees the lane password next to the lane, and only for lanes that 
     const lane1 = html.slice(html.indexOf('Lane 1'), html.indexOf('Lane 3'));
     const lane3 = html.slice(html.indexOf('Lane 3'));
     assert.match(lane1, /class="lane-password"[^>]*>ABC123</);
+    assert.match(lane1, /class="lane-password" tabindex="0"/, 'a touch screen can focus the blurred password');
     assert.doesNotMatch(lane3, /lane-password/);
     b.run('renderParticipants(people, [1], undefined)');
     assert.doesNotMatch(b.get('participants-container').innerHTML, /lane-password/);

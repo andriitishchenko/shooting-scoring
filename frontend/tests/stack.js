@@ -46,7 +46,7 @@ async function stack(t, { shots = 6 } = {}) {
         await call('PATCH', `/api/events/${CODE}`, { status: 'started' }, host);
         await call('PATCH', `/api/distances/${CODE}/${distance}`, { status: 'active' }, host);
     };
-    const state = async () => (await call('GET', `/api/results/${CODE}/state/${participant}`)).data.distances[0];
+    const state = async () => (await call('GET', `/api/results/${CODE}/state/${participant}`, undefined, host)).data.distances[0];
     const control = { down: false, log: [] };
     const makePage = (files, values = null) => {
         const b = browserContext();

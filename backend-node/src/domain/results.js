@@ -76,8 +76,8 @@ export function replaceResults(db, auth, token, participantId, distanceId, shots
     if (status === "finished" && !host) fail(403, "The event has finished");
     const distance = findDistance(db, distanceId);
     if (distance.status === "pending") fail(403, "Distance has not started");
-    if (distance.status === "finished" && !host && status !== "started")
-      fail(403, "Only the host may edit this distance");
+    // A lane can also replace the shots of a finished distance while the event runs.
+    // Unsent scores of a lane arrive after the distance ends. See DOCS/todo.md, "Open".
     if (shots.some((s) => s.shot_number > distance.shots_count))
       fail(422, "Shot number exceeds the distance limit");
     write(db, participantId, distance, shots, true);

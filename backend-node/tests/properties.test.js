@@ -16,10 +16,13 @@ test("the host reads the settings and never a password", async (t) => {
   assert.equal((await request("GET", `/api/properties/${code}`)).status, 401);
 });
 
-test("the public settings need no session and show only the allow flag", async (t) => {
+test("the public settings need no session and show the allow flag, the lane count, and the highest lane", async (t) => {
   const { request, createEvent } = await startApp(t);
-  const { code } = await createEvent();
-  assert.deepEqual((await request("GET", `/api/properties/${code}/public`)).data, { client_allow_add_participant: true, lane_count: 28 });
+  const { code, host } = await createEvent();
+  const read = async () => (await request("GET", `/api/properties/${code}/public`)).data;
+  assert.deepEqual(await read(), { client_allow_add_participant: true, lane_count: 28, highest_lane: 0 });
+  await request("POST", `/api/participants/${code}`, { name: "Far", lane_number: 40, shift: "A" }, host);
+  assert.equal((await read()).highest_lane, 40);
 });
 
 test("the host sets and removes the viewer password", async (t) => {

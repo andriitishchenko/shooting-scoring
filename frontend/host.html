@@ -35,7 +35,7 @@
                 <h1>Admin Panel</h1>
                 <div class="event-meta-row">
                     <span id="event-code-display" class="event-meta-badge clickable-badge" title="Tap to copy code">—</span>
-                    <span id="event-password-display" class="event-meta-badge event-pw-badge clickable-badge" title="Tap to copy password"></span>
+                    <span id="event-password-display" class="event-meta-badge event-pw-badge clickable-badge" tabindex="0" title="Tap to copy password"></span>
                     <button class="btn-copy-link" id="btn-copy-client"  data-click="copyLink" data-args='["client"]'>📋 Client</button>
                     <button class="btn-copy-link" id="btn-qr-client"  data-click="showQR" data-args='["client"]'>QR</button>
                     <button class="btn-copy-link" id="btn-copy-viewer"  data-click="copyLink" data-args='["viewer"]'>📋 Viewer</button>
@@ -126,7 +126,7 @@
                 <div class="form-row">
                     <div class="form-group">
                         <label>Lane *</label>
-                        <input type="number" id="p-lane" min="1" max="50" required>
+                        <input type="number" id="p-lane" min="1" max="999" required>
                     </div>
                     <div class="form-group">
                         <label>Shift *</label>

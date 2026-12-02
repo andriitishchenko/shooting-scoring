@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Update the Node.js server files and the frontend on the production server.
+# Update the Node.js server files, the frontend, and start_server.sh on the
+# production server.
 # This script does not copy node_modules, data, .env, or frontend/scoring.
 # It does not delete the files on the server that are not in the project.
 # It runs `npm ci` on the server only when node_modules is not a link.
@@ -31,6 +32,8 @@ cd "$PROJECT_DIR"
 # A pattern that starts with "/" applies only to the top of the copied folder.
 rsync "${RSYNC_OPTIONS[@]}" --exclude /scoring/ \
     frontend/ "$DEPLOY_HOST:$DEPLOY_DIR/frontend/"
+# The site starts with this script. Its checks must be the same as in the project.
+rsync "${RSYNC_OPTIONS[@]}" start_server.sh "$DEPLOY_HOST:$DEPLOY_DIR/start_server.sh"
 rsync "${RSYNC_OPTIONS[@]}" --exclude /node_modules/ --exclude /data/ \
     --exclude /.env --exclude .pytest_cache \
     backend-node/ "$DEPLOY_HOST:$DEPLOY_DIR/backend-node/"

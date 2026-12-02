@@ -69,6 +69,14 @@ function browserContext() {
         key: i => [...values.keys()][i] ?? null,
         get length() { return values.size; },
     };
+    const tabValues = new Map();
+    const sessionStorage = {
+        getItem: key => tabValues.get(key) ?? null,
+        setItem: (key, value) => tabValues.set(key, value),
+        removeItem: key => tabValues.delete(key),
+        key: i => [...tabValues.keys()][i] ?? null,
+        get length() { return tabValues.size; },
+    };
     const warnings = [], alerts = [];
     const context = vm.createContext({
         window: {
@@ -77,7 +85,7 @@ function browserContext() {
             removeEventListener(type, fn) { windowListeners[type]?.delete(fn); },
             scrollTo() {}, innerHeight: 800,
         },
-        document, localStorage, navigator: {}, history: { replaceState() {} },
+        document, localStorage, sessionStorage, navigator: {}, history: { replaceState() {} },
         console: { warn: (...args) => warnings.push(args), error: (...args) => warnings.push(args) },
         alert: text => alerts.push(text), confirm: () => true,
         CONFIG: { CODE_LENGTH: 6, LANE_COUNT: 28, SERIES_SIZE: 3, REQUEST_TIMEOUT_MS: 15, RESET_POLL_MS: 3000, API_BASE_URL: '/api', WS_BASE_URL: 'ws://scores.test/ws' },

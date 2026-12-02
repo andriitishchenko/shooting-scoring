@@ -76,6 +76,7 @@
     background: #e8f4fd;
     color: #1a5276;
     border: 1.5px solid #aed6f1;
+    --secret-color: #1a5276;
 }
 
 /* Touch/click-to-copy badges */
@@ -637,7 +638,20 @@
     font-size: 0.85em;
     letter-spacing: 0.12em;
     user-select: all;
+    --secret-color: #fff;
 }
+
+/* The admin screen uses the full width of the window. */
+#admin-screen .container { max-width: none; }
+
+/* Passwords are blurred. A password shows when the pointer is on it or when it has the focus. */
+.event-pw-badge:not(:hover):not(:focus),
+.lane-password:not(:hover):not(:focus) {
+    color: transparent;
+    text-shadow: 0 0 8px var(--secret-color);
+}
+.event-pw-badge:focus,
+.lane-password:focus { outline: none; }
 
 .lane-request-box { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; margin-right: 8px; flex-wrap: wrap; }
 .lane-request { font-weight: 700; font-size: 0.8rem; background: #fff3cd; color: #7a5b00; padding: 2px 8px; border-radius: var(--radius-sm, 6px); }

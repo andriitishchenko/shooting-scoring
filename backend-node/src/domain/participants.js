@@ -1,6 +1,6 @@
 import { fail } from "../errors.js";
 import { eventStatus } from "./events.js";
-import { parseCsv } from "./csv.js";
+import { detectSeparator, parseCsv } from "./csv.js";
 
 const COLUMNS =
   "id, name, lane AS lane_number, shift, gender, age_category, shooting_type, group_type, personal_number";
@@ -81,7 +81,12 @@ export function importParticipants(db, csv) {
   return db.tx(() => {
     if (eventStatus(db) !== "created")
       fail(403, "Can only import participants before the competition starts");
-    const rows = parseCsv(csv);
+    let rows;
+    try {
+      rows = parseCsv(csv, detectSeparator(csv));
+    } catch (error) {
+      fail(400, `Invalid CSV: the quote in row ${error.row} has no closing quote`);
+    }
     if (!rows.length) fail(400, "Invalid CSV: the file has no header row");
     const headers = rows.shift().map((name) => name.trim().toLowerCase());
     if (!["name", "lane", "shift"].every((name) => headers.includes(name)))
@@ -102,14 +107,19 @@ export function importParticipants(db, csv) {
       else if (!shift) error = "shift is required";
       else if (!/^\d{1,3}$/.test(lane) || Number(lane) < 1 || Number(lane) > 999)
         error = `lane must be from 1 to 999, got '${lane}'`;
+      if (!error && db.get(
+        "SELECT 1 AS found FROM participants WHERE name = ? AND lane = ? AND shift = ?",
+        name, Number(lane), [...shift].slice(0, 4).join(""),
+      ))
+        error = "the participant is already in the event (same name, lane, and shift)";
       if (error) return errors.push(`Row ${index + 2}: ${error}`);
       insert(db, {
         name,
         lane_number: Number(lane),
         shift: [...shift].slice(0, 4).join(""),
-        gender: clean(cell.gender),
+        gender: clean(cell.gender)?.toLowerCase() ?? null,
         age_category: clean(cell.age_category),
-        shooting_type: clean(cell.shooting_type),
+        shooting_type: clean(cell.shooting_type)?.toLowerCase() ?? null,
         group_type: clean(cell.group),
         personal_number: clean(cell.personal_number, 32),
       });

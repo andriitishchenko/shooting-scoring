@@ -12,19 +12,26 @@ try {
   process.exit(1);
 }
 
+// Stop in an orderly way. `code` is the exit code. A process manager starts the
+// server again after a code that is not 0 (for example `Restart=on-failure`).
 let stopping = false;
-async function stop(signal) {
+async function stop(signal, code = 0) {
   if (stopping) return;
   stopping = true;
   console.log(`${signal}: stopping`);
   const timer = setTimeout(() => process.exit(1), 10_000);
   timer.unref();
-  await app.close();
-  process.exit(0);
+  try {
+    await app.close();
+  } finally {
+    process.exit(code);
+  }
 }
+app.server.on("lock-lost", () => stop("lock lost", 1));
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => stop(signal));
 for (const event of ["uncaughtException", "unhandledRejection"])
   process.on(event, (error) => {
     console.error(`${event}:`, error);
-    stop(event).finally(() => process.exit(1));
+    process.exitCode = 1;
+    stop(event, 1).finally(() => process.exit(1));
   });

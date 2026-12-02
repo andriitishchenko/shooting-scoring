@@ -49,10 +49,6 @@ dist/
 # CSV/Artifacts
 *.csv
 
-# Ignore local scripts
-start.sh
-start.bat
-
 # Ignore frontend build artifacts (if any)
 frontend/dist/
 frontend/build/
@@ -79,3 +75,6 @@ backend-node/data/
 # Standalone Scoring application
 /scoring/
 /frontend/scoring/
+
+# Documentation: local only, not in git (see AGENTS.md)
+/DOCS/

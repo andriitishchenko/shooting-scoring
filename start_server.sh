@@ -10,8 +10,14 @@ APP_DIR="$BASE_DIR/backend-node"
 
 cd "$APP_DIR" || exit 1
 
-# Install the dependencies when they are missing.
+# Install the dependencies when they are missing. When node_modules is a link to
+# a shared folder, other applications use that folder. Do not run npm ci then.
 if [ ! -d node_modules/ws ]; then
+    if [ -L node_modules ]; then
+        echo "node_modules is a link to a shared folder and does not contain ws." >&2
+        echo "Install the dependencies in that folder, then start again." >&2
+        exit 1
+    fi
     npm ci --omit=dev --no-fund --no-audit
 fi
 

@@ -526,14 +526,15 @@ test('a last series is complete when it has all the shots the distance needs', a
 
 test('lanes above the default count can be selected when participants use them', async () => {
     const b = clientContext();
-    b.context.api.getParticipants = async () => [
-        { id: 4, name: 'A', lane_number: 1, shift: 'A' },
-        { id: 9, name: 'Far', lane_number: 40, shift: 'A' },
-    ];
+    // The lane screen reads the highest lane from the public settings, not the participant list.
+    let participantReads = 0;
+    b.context.api.getParticipants = async () => { participantReads++; return []; };
+    b.context.api.getPublicProperties = async () => ({ client_allow_add_participant: true, lane_count: 28, highest_lane: 40 });
     b.run(`currentCode = 'EVENT1'`);
     await b.run('_initConnections()');
     b.run('showLaneSelection()');
     assert.equal(b.get('lane-buttons').children.length, 40);
+    assert.equal(participantReads, 0);
 });
 
 test('the default lane count stays when the participant list cannot be loaded', async () => {
@@ -556,8 +557,7 @@ test('the lane list follows the lane count of the server', async () => {
 
 test('a lane with a participant shows when the lane count is lower', async () => {
     const b = clientContext();
-    b.context.api.getPublicProperties = async () => ({ client_allow_add_participant: true, lane_count: 5 });
-    b.context.api.getParticipants = async () => [{ id: 9, name: 'Far', lane_number: 8, shift: 'A' }];
+    b.context.api.getPublicProperties = async () => ({ client_allow_add_participant: true, lane_count: 5, highest_lane: 8 });
     b.run(`currentCode = 'EVENT1'`);
     await b.run('_initConnections()');
     b.run('showLaneSelection()');
@@ -594,7 +594,7 @@ test('a reconnect refresh updates the lane count for the next lane selection', a
 test('damaged saved data is ignored and does not stop the lane', async () => {
     const b = clientContext();
     b.values.set('pending_results_EVENT1_4_7', '{broken');
-    b.values.set('pstate_4', 'not json');
+    b.values.set(b.run('AppStorage._stateKey(4)'), 'not json');
     b.values.set('recovery_results_EVENT1_4_7_1', '{broken');
     assert.deepEqual(plain(b.storage.getPendingResults('EVENT1', 1)), []);
     assert.equal(b.storage.getParticipantState(4), null);
@@ -689,7 +689,7 @@ test('unsent shots count in the card, and a card without a saved state shows zer
     b.storage.saveParticipantState(4, merged);
     b.run('renderParticipantsList()');
     assert.ok(tagTexts(b).includes('Active: 27 · 3/6'));
-    b.values.delete('pstate_4');
+    b.values.delete(b.run('AppStorage._stateKey(4)'));
     b.run('renderParticipantsList()');
     assert.deepEqual(tagTexts(b), ['Pending: — · 0/30', 'Active: — · 0/6', 'Done: — · 0/30']);
 });
@@ -737,4 +737,14 @@ test('clearing a shot removes the hint of the delete button', () => {
     b.context.clicked = b.document.querySelectorAll('.shot-btn')[0];
     b.run('selectShot(1, 1, { currentTarget: clicked }); selectShot(1, 1, { currentTarget: clicked });');
     assert.equal(b.run('_lastEntry'), null);
+});
+
+test('the saved state of a participant belongs to its event', () => {
+    const b = clientContext();
+    b.storage.saveParticipantState(4, { distances: [{ distance_id: 1, total_score: 7, shots: [] }] }, 'EVENTA');
+    b.storage.saveParticipantState(4, { distances: [{ distance_id: 1, total_score: 9, shots: [] }] }, 'EVENTB');
+    assert.equal(b.storage.getParticipantState(4, 'EVENTA').distances[0].total_score, 7);
+    assert.equal(b.storage.getParticipantState(4, 'EVENTB').distances[0].total_score, 9);
+    b.storage.clearAllParticipantStates();
+    assert.equal(b.storage.getParticipantState(4, 'EVENTA'), null);
 });

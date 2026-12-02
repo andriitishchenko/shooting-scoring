@@ -162,3 +162,16 @@ test("the lock timer does not keep the process alive", async (t) => {
   assert.equal(lock.timer.hasRef(), false);
   lock.release();
 });
+
+test("the lock tells the owner when another process took the file", async (t) => {
+  const { dir, write } = setup(t);
+  let lostTo = null;
+  const lock = await acquireLock(dir, { ...quick, heartbeatMs: 20, onLost: (pid) => (lostTo = pid) });
+  t.after(() => lock.release());
+  write({ pid: OTHER_LIVE_PID, time: Date.now() });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(lostTo, OTHER_LIVE_PID);
+  lock.release();
+  // The release does not remove the file of the other process.
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, ".server.lock"), "utf8")).pid, OTHER_LIVE_PID);
+});

@@ -29,7 +29,8 @@ function read(file) {
 //   - the time is old or far in the future. A new program can use the process id.
 // So nobody needs to delete the file. A lock of a running server with a fresh
 // time is real. The start waits a short time for that server to stop.
-export async function acquireLock(dir, { waitMs = 5000, staleMs = 15_000, heartbeatMs = 5000 } = {}) {
+// `onLost` runs one time when another process took the lock. This process must stop then.
+export async function acquireLock(dir, { waitMs = 5000, staleMs = 15_000, heartbeatMs = 5000, onLost = () => {} } = {}) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const folder = path.resolve(dir);
   if (held.has(folder)) throw new Error(`This process already uses the data directory ${dir}.`);
@@ -72,11 +73,19 @@ export async function acquireLock(dir, { waitMs = 5000, staleMs = 15_000, heartb
   }
 
   held.add(folder);
+  let lost = false;
   const timer = setInterval(() => {
     try {
       const owner = read(file);
       // Write the time again. Write the file when it is gone. Do not take it from another server.
       if (!owner || owner.pid === process.pid) rewrite();
+      else if (!lost) {
+        // Another server took the lock (this process was paused too long). Two
+        // servers must not write the same databases.
+        lost = true;
+        clearInterval(timer);
+        onLost(owner.pid);
+      }
     } catch {
       // The next beat tries again.
     }

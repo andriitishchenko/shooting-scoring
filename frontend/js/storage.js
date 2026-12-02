@@ -30,10 +30,26 @@ class AppStorage {
     static getHostSession()             { return this.get('host_session_id'); }
     static clearHostSession()           { this.remove('host_session_id'); }
 
-    // ── Host password (displayed in UI, cleared on exit) ───────────────────
-    static saveHostPassword(pw)         { this.set('host_password', pw); }
-    static getHostPassword()            { return this.get('host_password', ''); }
-    static clearHostPassword()          { this.remove('host_password'); }
+    // ── Host password (shown in the header) ────────────────────────────────
+    // The password stays only in this tab (sessionStorage). It goes away when the
+    // tab closes, when the user exits, and when the session ends. Older versions kept
+    // it in localStorage. Each call removes that old copy.
+    static saveHostPassword(pw) {
+        this.remove('host_password');
+        try { sessionStorage.setItem('host_password', JSON.stringify(pw)); }
+        catch (e) { /* No sessionStorage: the header does not show the password. */ }
+    }
+    static getHostPassword() {
+        this.remove('host_password');
+        try {
+            const item = sessionStorage.getItem('host_password');
+            return item !== null ? JSON.parse(item) : '';
+        } catch (e) { return ''; }
+    }
+    static clearHostPassword() {
+        this.remove('host_password');
+        try { sessionStorage.removeItem('host_password'); } catch (e) { /* nothing to remove */ }
+    }
 
     // ── Viewer session ──────────────────────────────────────────────────────
     static saveViewerSession(sessionId) { this.set('viewer_session_id', sessionId); }
@@ -72,13 +88,28 @@ class AppStorage {
     static clearLane()                  { this.remove('client_lane'); }
 
     // ── Client lane session ──────────────────────────────────────────────────
-    static saveLaneSession(lane, sid)   { this.set(`lane_session_${lane}`, sid); }
-    static getLaneSession(lane)         { return this.get(`lane_session_${lane}`); }
-    static clearLaneSession(lane)       { this.remove(`lane_session_${lane}`); }
+    // The key has the event code, so lane 3 of one event does not replace the
+    // session of lane 3 of another event. The default code is the code of the client page.
+    static _laneKey(lane, code)         { return `lane_session_${code}_${lane}`; }
+    static saveLaneSession(lane, sid, code = this.getEventCode('client')) {
+        this.set(this._laneKey(lane, code), sid);
+        this.remove(`lane_session_${lane}`);
+    }
+    static getLaneSession(lane, code = this.getEventCode('client')) {
+        const sid = this.get(this._laneKey(lane, code));
+        // An older version kept one session for each lane number, without the code.
+        return sid ?? this.get(`lane_session_${lane}`);
+    }
+    static clearLaneSession(lane, code = this.getEventCode('client')) {
+        this.remove(this._laneKey(lane, code));
+        this.remove(`lane_session_${lane}`);
+    }
 
     // ── Participant state cache ──────────────────────────────────────────────
-    static saveParticipantState(pid, state) { this.set(`pstate_${pid}`, state); }
-    static getParticipantState(pid)         { return this.get(`pstate_${pid}`); }
+    // The key has the event code. Participant ids of two events can be the same.
+    static _stateKey(pid, code = this.getEventCode('client')) { return `pstate_${code}_${pid}`; }
+    static saveParticipantState(pid, state, code) { this.set(this._stateKey(pid, code), state); }
+    static getParticipantState(pid, code)         { return this.get(this._stateKey(pid, code)); }
     static _pendingResultKey(code, pid, did) { return `pending_results_${code}_${pid}_${did}`; }
     static savePendingResults(code, pid, did, lane, sessionId, shots) {
         const saved = this.set(this._pendingResultKey(code, pid, did), {

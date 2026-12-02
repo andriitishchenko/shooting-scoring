@@ -50,7 +50,7 @@ test('every API method works against the Node server', async t => {
     assert.equal(properties.host_password_configured, true);
     assert.equal(properties.client_allow_add_participant, true);
     await api(`updateProperties('${code}', { client_allow_add_participant: false })`);
-    assert.deepEqual(await api(`getPublicProperties('${code}')`), { client_allow_add_participant: false, lane_count: 28 });
+    assert.deepEqual(await api(`getPublicProperties('${code}')`), { client_allow_add_participant: false, lane_count: 28, highest_lane: 1 });
     await api(`updateProperties('${code}', { client_allow_add_participant: true })`);
 
     const hostLogin = await api(`hostLogin('${code}', '${created.host_password}')`);
@@ -67,7 +67,9 @@ test('every API method works against the Node server', async t => {
     // A lane that lost its password asks for a reset. The host decides.
     const asked = await api(`requestLaneReset('${code}', 1)`);
     assert.equal(asked.status, 'pending');
-    assert.deepEqual(await api(`laneResetStatus('${code}', 1, '${asked.request_id}')`), { status: 'pending' });
+    assert.match(asked.check_code, /^\d{4}$/);
+    assert.deepEqual(await api(`laneResetStatus('${code}', 1, '${asked.request_id}')`), { status: 'pending', check_code: asked.check_code });
+    assert.deepEqual((await api(`listLaneSessions('${code}')`)).request_codes, { 1: asked.check_code });
     assert.deepEqual(Object.keys((await api(`listLaneSessions('${code}')`)).requests), ['1']);
     assert.equal((await api(`denyLaneReset('${code}', 1)`)).message, 'Reset of lane 1 denied');
     assert.deepEqual(await api(`laneResetStatus('${code}', 1, '${asked.request_id}')`), { status: 'denied' });
@@ -167,7 +169,7 @@ test('host page runs a full competition against the Node server', async t => {
     b.get('setting-viewer-public').checked = true;
     await b.run('saveSettings()');
     assert.equal(b.alerts.at(-1), 'Settings saved!');
-    assert.deepEqual(await (await fetch(`${s.base}/api/properties/HOST01/public`)).json(), { client_allow_add_participant: false, lane_count: 28 });
+    assert.deepEqual(await (await fetch(`${s.base}/api/properties/HOST01/public`)).json(), { client_allow_add_participant: false, lane_count: 28, highest_lane: 2 });
 
     await fetch(`${s.base}/api/sessions/HOST01/lane/1`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     await b.run('loadParticipants()');
@@ -212,7 +214,8 @@ test('viewer page shows the roster, then the leaderboard, and supports a passwor
     b.get('viewer-pw-input').value = 'wrong';
     await b.run('submitViewerPassword()');
     assert.equal(b.get('viewer-pw-error').classList.contains('hidden'), false);
-    b.get('viewer-pw-input').value = 'viewer-password-1';
+    // A phone keyboard can add a space after the word. The page removes it.
+    b.get('viewer-pw-input').value = ' viewer-password-1 ';
     await b.run('submitViewerPassword()');
     assert.equal(b.get('results-screen').classList.contains('hidden'), false);
     assert.ok(b.storage.getViewerSession());
@@ -274,6 +277,9 @@ test('the host page returns to the login screen when another device changes the 
     b.get('code-input').value = 'CNTR01';
     b.get('password-input').value = s.hostPassword;
     await b.run('hostEnter()');
+    // The password stays in this tab only, not in localStorage.
+    assert.equal(b.storage.getHostPassword(), s.hostPassword);
+    assert.equal(b.run("localStorage.getItem('host_password')"), null);
     await waitFor(() => b.run('wsClient?.authenticated'), 'host socket authenticated');
     const other = (await s.call('POST', '/api/sessions/CNTR01/host', { password: s.hostPassword })).data.session_id;
     await s.call('PATCH', '/api/properties/CNTR01', { host_password: 'another-host-password' }, other);
@@ -281,6 +287,8 @@ test('the host page returns to the login screen when another device changes the 
     assert.equal(b.get('code-screen').classList.contains('hidden'), false);
     assert.equal(b.get('admin-screen').classList.contains('hidden'), true);
     assert.equal(b.storage.getHostSession(), null);
+    // The old password does not show again.
+    assert.equal(b.storage.getHostPassword(), '');
 });
 
 test('a login lock shows how long to wait', async t => {

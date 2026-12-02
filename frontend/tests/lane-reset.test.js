@@ -35,8 +35,8 @@ function hostContext(overrides = {}) {
         async getEvent() { return { status: 'created' }; },
         async getDistances() { return []; },
         async getParticipants() { return [{ id: 1, name: 'Anna', lane_number: 3, shift: 'A' }]; },
-        async listLaneSessions() { return { lanes: [3, 5], passwords: { 3: 'ABC123', 5: 'ZXC789' }, requests: { 3: '2026-10-18T10:15:00.000Z' } }; },
-        async approveLaneReset(code, lane) { calls.push(['approve', code, lane]); return {}; },
+        async listLaneSessions() { return { lanes: [3, 5], passwords: { 3: 'ABC123', 5: 'ZXC789' }, requests: { 3: '2026-10-18T10:15:00.000Z' }, request_codes: { 3: '0472' } }; },
+        async approveLaneReset(code, lane, checkCode) { calls.push(['approve', code, lane, checkCode]); return {}; },
         async denyLaneReset(code, lane) { calls.push(['deny', code, lane]); return {}; },
         ...overrides,
     };
@@ -55,7 +55,9 @@ test('the host sees a request next to its lane, with the approve and deny button
     const lane5 = html.slice(html.indexOf('Lane 5'));
     assert.match(lane3, /class="lane-request"/);
     assert.match(lane3, /Reset requested/);
-    assert.match(lane3, /data-click="approveLaneReset" data-args="\[3\]"/);
+    // The host compares the check code with the code on the device. The approval sends the code.
+    assert.match(lane3, /code <strong class="lane-request-code">0472<\/strong>/);
+    assert.match(lane3, /data-click="approveLaneReset" data-args="\[3,&quot;0472&quot;\]"/);
     assert.match(lane3, /data-click="denyLaneReset" data-args="\[3\]"/);
     assert.doesNotMatch(lane5, /lane-request|approveLaneReset/);
 });
@@ -78,9 +80,10 @@ test('approving asks first, then calls the API and reloads the lanes', async () 
     const { b, calls } = hostContext();
     const questions = [];
     b.context.confirm = question => { questions.push(question); return true; };
-    await b.run('approveLaneReset(3)');
-    assert.deepEqual(calls, [['approve', 'HOST01', 3]]);
+    await b.run("approveLaneReset(3, '0472')");
+    assert.deepEqual(calls, [['approve', 'HOST01', 3, '0472']]);
     assert.match(questions[0], /Lane 3/);
+    assert.match(questions[0], /code 0472/);
     assert.match(questions[0], /disconnect/i);
     assert.match(b.alerts.at(-1), /Lane 3/);
 });
@@ -127,7 +130,7 @@ function clientContext(overrides = {}) {
     const calls = { request: 0, status: [] };
     const script = { statuses: [{ status: 'pending' }] };
     b.context.api = {
-        async requestLaneReset(code, lane) { calls.request++; return { request_id: 'secret-id-value', status: 'pending' }; },
+        async requestLaneReset(code, lane) { calls.request++; return { request_id: 'secret-id-value', status: 'pending', check_code: '0815' }; },
         async laneResetStatus(code, lane, id) { calls.status.push([code, lane, id]); return script.statuses.length > 1 ? script.statuses.shift() : script.statuses[0]; },
         async getEvent() { return { status: 'created' }; },
         async getDistances() { return []; },
@@ -158,6 +161,17 @@ test('asking sends one request, saves the secret id, and shows the waiting state
     assert.equal(b.storage.getResetRequest('EVENT1', 3), 'secret-id-value');
     assert.equal(visible(b, 'lane-reset-btn'), false);
     assert.match(b.get('lane-reset-status').textContent, /Waiting for the host/);
+    // The device shows the check code. The host compares it with the code in the host panel.
+    assert.match(b.get('lane-reset-status').textContent, /code 0815/);
+    b.run('_stopResetWatch(true)');
+});
+
+test('after a reload, the page shows the check code from the status answer', async () => {
+    const { b, script } = clientContext();
+    script.statuses = [{ status: 'pending', check_code: '3141' }];
+    b.run(`_watchReset(_context(), 3, 'secret-id-value', 0)`);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.match(b.get('lane-reset-status').textContent, /code 3141/);
     b.run('_stopResetWatch(true)');
 });
 

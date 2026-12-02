@@ -1,7 +1,16 @@
-// Read CSV text into rows of fields. A field in quotes can hold commas, quotes
+// The separator of the file: a semicolon when the first line has more semicolons
+// than commas (Excel in many European languages), else a comma.
+export function detectSeparator(text) {
+  const first = text.split(/\r?\n/, 1)[0];
+  return first.split(";").length > first.split(",").length ? ";" : ",";
+}
+
+// Read CSV text into rows of fields. A field in quotes can hold separators, quotes
 // (written twice), and line breaks. A row that has only empty text is skipped.
-export function parseCsv(text) {
+// A quote that has no end throws an error with `row`, the number of the row.
+export function parseCsv(text, separator = ",") {
   const rows = [];
+  let quoteRow = 0;
   let row = [];
   let field = "";
   let quoted = false;
@@ -22,8 +31,9 @@ export function parseCsv(text) {
       else field += char;
     } else if (char === '"' && fieldStart) {
       quoted = true;
+      quoteRow = rows.length + 1;
       fieldStart = false;
-    } else if (char === ",") {
+    } else if (char === separator) {
       row.push(field);
       field = "";
       fieldStart = true;
@@ -35,6 +45,7 @@ export function parseCsv(text) {
       fieldStart = false;
     }
   }
+  if (quoted) throw Object.assign(new Error("A quote has no closing quote"), { row: quoteRow });
   endRow();
   return rows;
 }

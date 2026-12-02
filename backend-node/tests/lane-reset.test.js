@@ -24,7 +24,8 @@ test("a lane asks for a reset and gets a secret request id", async (t) => {
   assert.equal(answer.status, 200);
   assert.equal(answer.data.status, "pending");
   assert.ok(answer.data.request_id.length >= 40);
-  assert.deepEqual((await status(answer.data.request_id)).data, { status: "pending" });
+  assert.match(answer.data.check_code, /^\d{4}$/);
+  assert.deepEqual((await status(answer.data.request_id)).data, { status: "pending", check_code: answer.data.check_code });
 });
 
 test("the host sees the request with its time, and the list of lanes keeps working", async (t) => {
@@ -76,10 +77,12 @@ test("a denied request changes nothing, and the lane hears it one time", async (
 test("a new request replaces the old one", async (t) => {
   const { ask, status, decide, lanes } = await setup(t);
   const first = (await ask()).data.request_id;
-  const second = (await ask()).data.request_id;
+  const answer = (await ask()).data;
+  const second = answer.request_id;
   assert.notEqual(first, second);
   assert.deepEqual((await status(first)).data, { status: "expired" });
-  assert.deepEqual((await status(second)).data, { status: "pending" });
+  assert.deepEqual((await status(second)).data, { status: "pending", check_code: answer.check_code });
+  assert.deepEqual((await lanes()).data.request_codes, { 1: answer.check_code });
   assert.equal(Object.keys((await lanes()).data.requests).length, 1);
   await decide("approve");
   assert.equal((await status(second)).data.status, "approved");
@@ -96,7 +99,7 @@ test("a request id works only for its own lane and event", async (t) => {
   for (const wrong of ["", "x", "a".repeat(40), request_id.slice(0, -1) + "A"])
     assert.ok([200, 422].includes((await status(wrong)).status));
   assert.deepEqual((await status("a".repeat(40))).data, { status: "expired" });
-  assert.deepEqual((await status(request_id)).data, { status: "pending" });
+  assert.equal((await status(request_id)).data.status, "pending");
 });
 
 test("only the host decides, and only about a request that exists", async (t) => {
@@ -213,4 +216,34 @@ test("a stopped request list does not grow without limit", async (t) => {
   await wait(120);
   await request("POST", `${base(event.code, 1)}/reset-request`, {});
   assert.ok(app.resets.size <= 2, `The list has ${app.resets.size} entries`);
+});
+
+test("the host approves only the request with the code that the host saw", async (t) => {
+  const { ask, status, request, event } = await setup(t);
+  const first = (await ask()).data;
+  // A different device sends a new request. Its code is different (or, rarely, the same).
+  const second = (await ask()).data;
+  const approve = (body) => request("POST", `${base(event.code, 1)}/reset-request/approve`, body, event.host);
+  if (first.check_code !== second.check_code) {
+    const refused = await approve({ check_code: first.check_code });
+    assert.equal(refused.status, 409);
+    assert.match(refused.data.detail, /Compare the code again/);
+    assert.equal((await status(second.request_id)).data.status, "pending");
+  }
+  assert.equal((await approve({ check_code: second.check_code })).status, 200);
+  assert.equal((await status(second.request_id)).data.status, "approved");
+});
+
+test("a new request does not take away an approved password that nobody collected", async (t) => {
+  const { ask, status, decide, lanes } = await setup(t);
+  const { request_id } = (await ask()).data;
+  await decide("approve");
+  const other = await ask();
+  assert.equal(other.status, 409);
+  assert.match(other.data.detail, /Ask the host for the new password/);
+  const result = (await status(request_id)).data;
+  assert.equal(result.status, "approved");
+  assert.equal((await lanes()).data.passwords[1], result.password);
+  // After the device collected the result, a new request works again.
+  assert.equal((await ask()).status, 200);
 });

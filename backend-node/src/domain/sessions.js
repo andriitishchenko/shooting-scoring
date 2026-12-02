@@ -25,8 +25,8 @@ export function createSessions({ hasher, throttle, sessionDays, now = Date.now }
   function issue(db, role, lane = null) {
     const token = newToken();
     const time = now();
-    db.run("DELETE FROM sessions WHERE expires_at <= ?", time);
-    db.run(
+    db.runMeta("DELETE FROM sessions WHERE expires_at <= ?", time);
+    db.runMeta(
       "INSERT INTO sessions (token_hash, role, lane, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
       hashToken(token),
       role,
@@ -40,7 +40,7 @@ export function createSessions({ hasher, throttle, sessionDays, now = Date.now }
       lane,
       MAX_SESSIONS[role] ?? 20,
     );
-    for (const { token_hash } of old) db.run("DELETE FROM sessions WHERE token_hash = ?", token_hash);
+    for (const { token_hash } of old) db.runMeta("DELETE FROM sessions WHERE token_hash = ?", token_hash);
     db.revokeSessions(old.map((row) => row.token_hash));
     return token;
   }
@@ -48,7 +48,7 @@ export function createSessions({ hasher, throttle, sessionDays, now = Date.now }
   // Delete sessions. The sockets of these sessions close after the commit.
   function revoke(db, where, ...values) {
     const hashes = db.all(`SELECT token_hash FROM sessions WHERE ${where}`, ...values).map((row) => row.token_hash);
-    db.run(`DELETE FROM sessions WHERE ${where}`, ...values);
+    db.runMeta(`DELETE FROM sessions WHERE ${where}`, ...values);
     db.revokeSessions(hashes);
   }
 
@@ -57,9 +57,20 @@ export function createSessions({ hasher, throttle, sessionDays, now = Date.now }
     if (auth?.role !== role) fail(401, "Invalid or expired session");
   }
 
+  // A viewer password closes the participants and the results. Then a read needs a
+  // session of the event (host, viewer, or lane). Without a viewer password, the reads are public.
+  // Any person with the event code can open a new lane without a password. Thus a lane
+  // session reads only its own lane. `laneOf()` gives the lane of the read, or
+  // `undefined` for a read of all lanes.
+  function requireReader(db, auth, laneOf = () => undefined) {
+    if (!credential(db, "viewer")) return;
+    if (!auth) fail(401, "Viewer session required");
+    if (auth.role === "lane" && laneOf() !== auth.lane) fail(403, "A lane session can read only its own lane");
+  }
+
   const credential = (db, role) => db.get("SELECT hash FROM credentials WHERE role = ?", role)?.hash ?? null;
   const renew = (db, hash) =>
-    db.run("UPDATE sessions SET expires_at = ? WHERE token_hash = ?", now() + lifetime, hash);
+    db.runMeta("UPDATE sessions SET expires_at = ? WHERE token_hash = ?", now() + lifetime, hash);
 
   // Check a password with the limits. The attempt counts before the check.
   // The account key has the event code. The failures of one event do not lock another event.
@@ -82,6 +93,8 @@ export function createSessions({ hasher, throttle, sessionDays, now = Date.now }
     const answer = (token, stored) =>
       role === "viewer" ? { ok: true, has_password: Boolean(stored), session_id: token } : { ok: true, session_id: token };
     const stored = credential(db, role);
+    // Each event has a host password. Without it, the event data is not complete.
+    if (role === "host" && !stored) fail(401, "Invalid admin password");
     const known = authenticate(db, session_id);
     if (known?.role === role) {
       db.tx(() => renew(db, known.tokenHash));
@@ -109,7 +122,7 @@ export function createSessions({ hasher, throttle, sessionDays, now = Date.now }
       return db.tx(() => {
         if (db.get("SELECT 1 AS found FROM lanes WHERE lane = ?", lane))
           return { status: "password_required", lane_number: lane };
-        db.run(
+        db.runMeta(
           "INSERT INTO lanes (lane, password_hash, created_at, password) VALUES (?, ?, ?, ?)",
           lane,
           hash,
@@ -122,7 +135,8 @@ export function createSessions({ hasher, throttle, sessionDays, now = Date.now }
     if (!password) return { status: "password_required", lane_number: lane };
     await checkPassword(db, "lane", String(lane), address, password.toUpperCase(), row.password_hash, "Invalid lane password");
     return db.tx(() => {
-      if (!db.get("SELECT 1 AS found FROM lanes WHERE lane = ?", lane))
+      // The check above used this hash. A reset during the check makes a new hash.
+      if (db.get("SELECT password_hash FROM lanes WHERE lane = ?", lane)?.password_hash !== row.password_hash)
         fail(409, "The lane session was reset. Try again.");
       return { status: "ok", session_id: issue(db, "lane", lane), lane_number: lane };
     });
@@ -143,7 +157,7 @@ export function createSessions({ hasher, throttle, sessionDays, now = Date.now }
       // The message goes first. Then the sockets of the lane close.
       db.notify({ type: "lane_session_reset", lane_number: lane });
       revoke(db, "role = 'lane' AND lane = ?", lane);
-      db.run("DELETE FROM lanes WHERE lane = ?", lane);
+      db.runMeta("DELETE FROM lanes WHERE lane = ?", lane);
       return { message: `Session for lane ${lane} reset` };
     });
   }
@@ -153,8 +167,8 @@ export function createSessions({ hasher, throttle, sessionDays, now = Date.now }
   function recreateLane(db, lane, password, hash) {
     db.notify({ type: "lane_session_reset", lane_number: lane });
     revoke(db, "role = 'lane' AND lane = ?", lane);
-    db.run("DELETE FROM lanes WHERE lane = ?", lane);
-    db.run(
+    db.runMeta("DELETE FROM lanes WHERE lane = ?", lane);
+    db.runMeta(
       "INSERT INTO lanes (lane, password_hash, created_at, password) VALUES (?, ?, ?, ?)",
       lane,
       hash,
@@ -164,5 +178,5 @@ export function createSessions({ hasher, throttle, sessionDays, now = Date.now }
     return issue(db, "lane", lane);
   }
 
-  return { authenticate, requireRole, login, loginLane, listLanes, resetLane, recreateLane, revoke };
+  return { authenticate, requireRole, requireReader, login, loginLane, listLanes, resetLane, recreateLane, revoke };
 }

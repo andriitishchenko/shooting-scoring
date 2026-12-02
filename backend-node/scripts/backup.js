@@ -12,6 +12,12 @@ if (!destination) {
   process.exit(2);
 }
 const { dataDir } = loadConfig();
+const CODE = /^[A-Z0-9]{1,16}$/;
+const invalid = codes.filter((code) => !CODE.test(code.toUpperCase()));
+if (invalid.length) {
+  console.error(`Not a valid event code: ${invalid.join(", ")}. A code has 1 to 16 letters or digits.`);
+  process.exit(2);
+}
 const wanted = codes.length
   ? codes.map((code) => `${code.toUpperCase()}.db`)
   : fs.readdirSync(dataDir).filter((name) => /^[A-Z0-9]{1,16}\.db$/.test(name));

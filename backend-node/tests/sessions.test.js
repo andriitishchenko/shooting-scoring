@@ -234,13 +234,13 @@ test("the host sees the password of each lane in the list of lanes", async (t) =
   const one = (await login(request, code, "lane/1")).data;
   const five = (await login(request, code, "lane/5")).data;
   const list = (await request("GET", `/api/sessions/${code}/lanes`, undefined, host)).data;
-  assert.deepEqual(list, { lanes: [1, 5], passwords: { 1: one.password, 5: five.password }, requests: {} });
+  assert.deepEqual(list, { lanes: [1, 5], passwords: { 1: one.password, 5: five.password }, requests: {}, request_codes: {} });
   assert.equal((await login(request, code, "lane/1", { password: list.passwords[1] })).data.status, "ok");
   assert.equal((await request("GET", `/api/sessions/${code}/lanes`, undefined, one.session_id)).status, 401);
   assert.equal((await request("GET", `/api/sessions/${code}/lanes`)).status, 401);
   await request("DELETE", `/api/sessions/${code}/lane/1`, undefined, host);
   const after = (await request("GET", `/api/sessions/${code}/lanes`, undefined, host)).data;
-  assert.deepEqual(after, { lanes: [5], passwords: { 5: five.password }, requests: {} });
+  assert.deepEqual(after, { lanes: [5], passwords: { 5: five.password }, requests: {}, request_codes: {} });
   const again = (await login(request, code, "lane/1")).data;
   assert.notEqual(again.password, one.password);
   assert.equal((await request("GET", `/api/sessions/${code}/lanes`, undefined, host)).data.passwords[1], again.password);
@@ -348,6 +348,18 @@ test("the login limit uses the forwarded address only for a trusted proxy", asyn
   for (let i = 0; i < 10; i++) assert.equal(await post(proxied.base, two.code, `10.0.0.${i}, 198.51.100.7`), 401);
   assert.equal(await post(proxied.base, two.code, "10.9.9.9, 198.51.100.7"), 429);
   assert.equal(await post(proxied.base, two.code, "198.51.100.8"), 401);
+});
+
+test("a forwarded request from an address that is not trusted gives one warning", async (t) => {
+  const warnings = [];
+  const log = { error() {}, warn: (text) => warnings.push(text), info() {}, debug() {} };
+  const { base, createEvent } = await startApp(t, { log });
+  const { code } = await createEvent("WRN001");
+  for (let i = 0; i < 3; i++)
+    await fetch(`${base}/api/events/${code}`, { headers: { "X-Forwarded-For": "203.0.113.9" } });
+  await fetch(`${base}/api/events/${code}`);
+  assert.equal(warnings.filter((text) => /TRUSTED_PROXIES/.test(text)).length, 1);
+  assert.match(warnings.find((text) => /TRUSTED_PROXIES/.test(text)), /127\.0\.0\.1|::1/);
 });
 
 test("sessions and data stay after a restart", async (t) => {

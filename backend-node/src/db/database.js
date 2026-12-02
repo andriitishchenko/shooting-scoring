@@ -44,6 +44,10 @@ export class Database {
     this.revision++;
     return this.prepare(sql).run(...values);
   }
+  // A change that no cached value uses (sessions, lane passwords). The cache stays valid.
+  runMeta(sql, ...values) {
+    return this.prepare(sql).run(...values);
+  }
 
   // Run `fn` in one transaction. A nested call joins the outer transaction.
   tx(fn) {

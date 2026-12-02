@@ -323,3 +323,17 @@ test('a request is refused for a lane that has no password, with a clear message
     assert.match(device.get('lane-reset-status').textContent, /no password yet/);
     assert.equal(device.get('lane-reset-btn').classList.contains('hidden'), false);
 });
+
+test('a lane scores and reads its totals when the event has a viewer password', async t => {
+    const s = await stack(t);
+    await s.call('PATCH', `/api/properties/${CODE}`, { viewer_password: 'viewer-password-1' }, s.host);
+    // Without a session, the participant list is closed.
+    assert.equal((await fetch(`${s.base}/api/participants/${CODE}`)).status, 401);
+    const b = s.makeClient();
+    await openScoring(s, b);
+    assert.match(b.get('participants-list').innerHTML + b.get('score-screen').innerHTML + b.run('currentParticipant.name'), /Archer/);
+    await b.run('inputScore(9, false)');
+    await waitFor(async () => (await s.state())?.shots?.length === 1, 'score saved');
+    assert.equal(b.run("document.getElementById('save-status')?.textContent"), 'Saved');
+    assert.deepEqual(b.warnings.filter(args => /401|session/i.test(String(args))), []);
+});

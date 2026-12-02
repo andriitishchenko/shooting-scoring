@@ -79,3 +79,25 @@ test('the score pages fit a phone: visible height, safe areas, and a wide delete
     for (const page of ['client', 'practice']) assert.match(read(`${page}.html`), /viewport-fit=cover/, page);
     assert.match(read('css/viewer.css'), /@media \(max-width: 640px\)[\s\S]*\.viewer-scroll-switch \{ top: 56px/);
 });
+
+test('the lane field of the host form accepts each lane that the server accepts (1 to 999)', () => {
+    const field = /<input[^>]*id="p-lane"[^>]*>/.exec(read('host.html'))[0];
+    assert.match(field, /min="1"/);
+    assert.match(field, /max="999"/);
+});
+
+test('each CSS variable that a style sheet uses is defined', () => {
+    const sheets = fs.readdirSync(path.join(frontend, 'css')).map(name => read(path.join('css', name))).join('\n');
+    const defined = new Set([...sheets.matchAll(/(--[a-z0-9-]+)\s*:/g)].map(match => match[1]));
+    const used = new Set([...sheets.matchAll(/var\((--[a-z0-9-]+)/g)].map(match => match[1]));
+    assert.deepEqual([...used].filter(name => !defined.has(name)), []);
+});
+
+test('the admin screen has no width limit, and the passwords on it are blurred until hover or focus', () => {
+    const host = read('css/host.css');
+    assert.match(host, /#admin-screen \.container \{ max-width: none; \}/);
+    for (const name of ['event-pw-badge', 'lane-password']) {
+        assert.match(host, new RegExp(`\\.${name}:not\\(:hover\\):not\\(:focus\\)[^{]*\\{[^}]*color: transparent;[^}]*text-shadow:`), name);
+    }
+    assert.match(/<span[^>]*id="event-password-display"[^>]*>/.exec(read('host.html'))[0], /tabindex="0"/);
+});

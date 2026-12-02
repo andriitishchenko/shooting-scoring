@@ -24,9 +24,12 @@ Shooting Scoring System v4.0.0
 ```
 
 Open the address in a browser. Use the network address on phones and tablets
-that are in the same network. See [SETUP.md](SETUP.md) for the first steps,
-[DOCUMENTATION.md](DOCUMENTATION.md) for the user guide, and
-[backend-node/README.md](backend-node/README.md) for the server.
+that are in the same network.
+
+The full documentation is in the folder `DOCS`. This folder is local and is not
+in git: `DOCS/SETUP.md` (first steps), `DOCS/DOCUMENTATION.md` (user guide),
+`DOCS/SERVER.md` (server settings), `DOCS/API.md` (API), `DOCS/SCORING.md`,
+`DOCS/regression_testing.md`, and `DOCS/todo.md` (backlog).
 
 ## Features
 
@@ -68,10 +71,10 @@ that are in the same network. See [SETUP.md](SETUP.md) for the first steps,
 ```
 shooting-scoring/
 ├── backend-node/          The server
-│   ├── src/               Source code (see backend-node/README.md)
+│   ├── src/               Source code (see DOCS/SERVER.md)
 │   ├── tests/             Tests of the server
-│   ├── docs/API.md        API reference
 │   └── scripts/backup.js  Backup of the event databases
+├── DOCS/                  Documentation (local only, not in git)
 ├── frontend/              The browser pages (served by the server)
 │   ├── index.html host.html client.html viewer.html
 │   ├── js/                config, storage, api, websocket, host, client, viewer
@@ -89,7 +92,7 @@ use it and does not read its databases. The folder will be removed.
 
 ## API and live updates
 
-The full description is in [backend-node/docs/API.md](backend-node/docs/API.md).
+The full description is in `DOCS/API.md` (local only).
 These are the main routes:
 
 | Area | Routes |
@@ -136,7 +139,7 @@ time. A new host password ends the other host sessions.
 ## Configuration
 
 The server reads environment variables and `backend-node/.env`. The full list is
-in [backend-node/README.md](backend-node/README.md#configuration). The most
+in `DOCS/SERVER.md` (local only). The most
 important variables:
 
 | Variable | Default | Function |
@@ -155,7 +158,7 @@ characters. The API accepts 1 to 16 characters.
 
 Select **Scoring** on the home page to open the separate Archery Scoring
 application at `/scoring/`. Its files are in `frontend/scoring`.
-See [Scoring setup](SCORING.md) for the build and server changes.
+See `DOCS/SCORING.md` (local only) for the build and server changes.
 
 ## Tests
 

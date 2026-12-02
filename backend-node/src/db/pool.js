@@ -46,7 +46,17 @@ export class DatabasePool {
       return entry.database;
     }
     if (!fs.existsSync(file)) fail(404, "Event not found");
-    return this.attach(code, file);
+    const database = this.attach(code, file);
+    // The first transaction writes the event row. A file without it is from a
+    // creation that stopped (for example a crash). It holds no data. Remove it,
+    // so that the code can be created again.
+    if (!database.get("SELECT 1 AS found FROM event")) {
+      this.log?.warn(`Removed the incomplete event file ${path.basename(file)}`);
+      this.forget(code, true);
+      for (const suffix of ["", "-wal", "-shm"]) fs.rmSync(file + suffix, { force: true });
+      fail(404, "Event not found");
+    }
+    return database;
   }
 
   // Create the database of a new event. `init` writes the first data.
