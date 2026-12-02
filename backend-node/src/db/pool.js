@@ -40,6 +40,12 @@ export class DatabasePool {
     const file = this.file(code);
     const entry = this.open.get(code);
     if (entry) {
+      // A cleanup outside the server can delete the file of an open database.
+      // Then the event does not exist. The viewer screens must see status 404.
+      if (!fs.existsSync(file)) {
+        this.forget(code);
+        fail(404, "Event not found");
+      }
       entry.used = Date.now();
       this.open.delete(code);
       this.open.set(code, entry);
@@ -69,6 +75,9 @@ export class DatabasePool {
       if (error.code === "EEXIST") fail(400, "Code already exists");
       throw error;
     }
+    // A cleanup outside the server can delete the file of an open database. Close
+    // that old database before the new one takes its place in the pool.
+    this.forget(code);
     let database;
     try {
       database = this.attach(code, file);

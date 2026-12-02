@@ -249,6 +249,15 @@ class APIClient {
         });
     }
 
+    // End the sessions of all viewer screens of the event.
+    async endViewerSessions(code) {
+        const sid = AppStorage.getHostSession();
+        return this.request(`/sessions/${encodeURIComponent(code)}/viewers`, {
+            method: 'DELETE',
+            headers: this._sessionHeader(sid)
+        });
+    }
+
     async laneLogin(code, laneNumber, sessionId = null, password = null) {
         const body = {};
         if (sessionId) body.session_id = sessionId;

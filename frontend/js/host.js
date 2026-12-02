@@ -647,6 +647,7 @@ async function openSettingsModal() {
         _viewerPasswordConfigured = props.viewer_password_configured === true;
         document.getElementById('setting-allow-add').checked = props.client_allow_add_participant !== false;
         document.getElementById('setting-lane-count').value = props.lane_count ?? CONFIG.LANE_COUNT;
+        document.getElementById('setting-viewer-autoscroll').checked = props.viewer_autoscroll !== false;
     } catch (err) {
         alert('Could not load the settings: ' + err.message);
         return;
@@ -664,6 +665,7 @@ async function saveSettings() {
     const viewerPw  = document.getElementById('setting-viewer-pw').value.trim();
     const allowAdd  = document.getElementById('setting-allow-add').checked;
     const laneCount = Number(document.getElementById('setting-lane-count').value);
+    const autoScroll = document.getElementById('setting-viewer-autoscroll').checked;
     const errEl     = document.getElementById('settings-error');
     errEl.classList.add('hidden');
 
@@ -672,7 +674,8 @@ async function saveSettings() {
             throw new Error('The number of lanes must be from 1 to 999.');
         const updates = {
             client_allow_add_participant: allowAdd,
-            lane_count: laneCount
+            lane_count: laneCount,
+            viewer_autoscroll: autoScroll
         };
         if (hostPw) updates.host_password = hostPw;
         if (viewerPw) updates.viewer_password = viewerPw;
@@ -687,6 +690,20 @@ async function saveSettings() {
         // Notify all clients to re-fetch public properties (allow_add may have changed)
         closeSettingsModal();
         alert('Settings saved!');
+    } catch (err) {
+        errEl.textContent = 'Error: ' + err.message;
+        errEl.classList.remove('hidden');
+    }
+}
+
+// End the sessions of all viewer screens. The screens exit and forget the event code.
+async function endViewerSessions() {
+    if (!confirm('End the sessions of all viewer screens? Each screen exits and forgets the event code.')) return;
+    const errEl = document.getElementById('settings-error');
+    errEl.classList.add('hidden');
+    try {
+        const res = await api.endViewerSessions(currentCode);
+        alert(`Viewer sessions ended: ${res.ended}.`);
     } catch (err) {
         errEl.textContent = 'Error: ' + err.message;
         errEl.classList.remove('hidden');
@@ -1196,6 +1213,7 @@ registerActions({
     showQR: role => showQR(role),
     openSettingsModal: () => openSettingsModal(),
     saveSettings: () => saveSettings(),
+    endViewerSessions: () => endViewerSessions(),
     startEvent: () => startEvent(),
     finishEvent: () => finishEvent(),
     exportCSV: () => exportCSV(),

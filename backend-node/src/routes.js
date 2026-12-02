@@ -100,6 +100,7 @@ const Properties = shape({
   viewer_password: optional(viewerPassword),
   client_allow_add_participant: optional(boolean()),
   lane_count: optional(integer({ min: 1, max: 999 })),
+  viewer_autoscroll: optional(boolean()),
 });
 
 // The names of the path parameters that are numbers, and their limits.
@@ -249,6 +250,8 @@ export function buildRoutes({ pool, hasher, sessions, resets, creations, config,
     emptyBody: {},
     handler: ({ db, body, address }) => sessions.login(db, "viewer", body, address),
   });
+  // End the sessions of all viewer screens of the event.
+  add("DELETE", "/api/sessions/:code/viewers", host({ handler: ({ db }) => sessions.endViewers(db) }));
   add("POST", "/api/sessions/:code/lane/:lane_number", {
     body: Login,
     emptyBody: {},

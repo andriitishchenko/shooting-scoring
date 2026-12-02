@@ -36,12 +36,15 @@
 
 <!-- Leaderboard -->
 <div id="results-screen" class="screen hidden">
-    <button class="viewer-exit-btn" data-click="exitViewer">← Exit</button>
-    <button id="autoscroll-toggle" class="viewer-scroll-switch is-on" type="button" role="switch"
-            aria-checked="true" data-click="toggleAutoScroll">
-        <span class="switch-track"><span class="switch-thumb"></span></span>
-        <span class="switch-label">Auto-scroll</span>
-    </button>
+    <!-- The controls are hidden. They show when the pointer is in the top right corner. -->
+    <div class="viewer-controls" data-click="showViewerControls">
+        <button class="viewer-exit-btn" data-click="exitViewer">← Exit</button>
+        <button id="autoscroll-toggle" class="viewer-scroll-switch is-on" type="button" role="switch"
+                aria-checked="true" data-click="toggleAutoScroll">
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+            <span class="switch-label">Auto-scroll</span>
+        </button>
+    </div>
     <div class="leaderboard-container" id="leaderboard"></div>
 </div>
 

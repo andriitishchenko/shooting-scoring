@@ -78,9 +78,14 @@ class AppStorage {
         return { shots, results: results.map(({ shot, score, is_x }) => ({ shot, score, is_x })) };
     }
 
-    // ── Viewer auto-scroll switch (on unless the saved value is exactly false) ─
-    static saveViewerAutoScroll(on)     { this.set('viewer_autoscroll', Boolean(on)); }
-    static getViewerAutoScroll()        { return this.get('viewer_autoscroll') !== false; }
+    // ── Viewer epoch (the host ends all viewer sessions with a new epoch) ───
+    // Return null when nothing is saved or the saved value is not a number.
+    static saveViewerEpoch(epoch)       { this.set('viewer_epoch', epoch); }
+    static getViewerEpoch() {
+        const epoch = this.get('viewer_epoch');
+        return Number.isInteger(epoch) && epoch >= 0 ? epoch : null;
+    }
+    static clearViewerEpoch()           { this.remove('viewer_epoch'); }
 
     // ── Client lane ─────────────────────────────────────────────────────────
     static saveLane(lane)               { this.set('client_lane', lane); }

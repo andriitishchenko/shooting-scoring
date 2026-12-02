@@ -1,5 +1,33 @@
 /* Viewer / Leaderboard styles */
 
+/* The area of the hidden controls in the top right corner. The viewer screen is
+   a display, so the controls show only when the pointer is in this area or a
+   control has the keyboard focus. */
+.viewer-controls {
+    position: fixed;
+    top: 0;
+    right: 0;
+    z-index: 999;
+    width: 440px;
+    height: 88px;
+    cursor: pointer; /* iOS shows the hover state only on an element that it can click */
+}
+.viewer-controls .viewer-exit-btn,
+.viewer-controls .viewer-scroll-switch {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s;
+}
+.viewer-controls:hover .viewer-exit-btn,
+.viewer-controls:hover .viewer-scroll-switch,
+.viewer-controls:focus-within .viewer-exit-btn,
+.viewer-controls:focus-within .viewer-scroll-switch,
+.viewer-controls.is-shown .viewer-exit-btn,
+.viewer-controls.is-shown .viewer-scroll-switch {
+    opacity: 1;
+    pointer-events: auto;
+}
+
 /* Exit button */
 .viewer-exit-btn {
     position: fixed;
@@ -285,5 +313,6 @@
 @media (max-width: 640px) {
     .viewer-exit-btn { top: 8px; right: 8px; padding: 8px 14px; font-size: 14px; }
     .viewer-scroll-switch { top: 56px; right: 8px; padding: 6px 12px; font-size: 14px; }
+    .viewer-controls { width: 200px; height: 104px; }
     .leaderboard-container { padding-top: 104px; }
 }

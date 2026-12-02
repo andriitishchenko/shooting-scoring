@@ -11,6 +11,16 @@ let retryTimer      = null;
 let reloginTimer    = null;
 let renderTimer     = null;
 let socket          = null;
+let startTimer      = null;
+// The host turns the automatic scroll on or off in the event settings. The
+// hidden switch on the screen changes it until the host changes the setting again.
+let _adminAutoScroll = true;
+let _localAutoScroll = null;
+// The epoch of the event of a manual entry. `_enterViewer` saves it together with
+// the code, only after the login. A login again keeps the saved epoch (null here).
+let _entryEpoch      = null;
+// The tap on the area of the hidden controls shows them for some seconds (a touch screen has no pointer).
+let controlsTimer    = null;
 // With a viewer password, the reads of participants and results need the viewer session.
 api.readSession = () => AppStorage.getViewerSession();
 
@@ -20,7 +30,8 @@ function _clearTimers() {
     clearTimeout(retryTimer);
     clearTimeout(renderTimer);
     clearTimeout(reloginTimer);
-    refreshInterval = scrollInterval = retryTimer = renderTimer = reloginTimer = null;
+    clearTimeout(startTimer);
+    refreshInterval = scrollInterval = retryTimer = renderTimer = reloginTimer = startTimer = null;
     if (socket) socket.disconnect();
     socket = null;
 }
@@ -37,6 +48,8 @@ function _connectLive(code, sessionId) {
     socket = new WSClient(code, sessionId);
     for (const type of ['result_update', 'event_status', 'distance_update', 'refresh', 'authenticated'])
         socket.on(type, _scheduleRender);
+    // The host ended the viewer sessions. Read the event now: the new epoch makes the screen exit.
+    socket.on('viewer_sessions_ended', () => _loadAndRender());
     socket.on('session_rejected', () => {
         // The password changed. The old socket stops. The results stay on the screen
         // and the refresh goes on while the viewer logs in again.
@@ -55,11 +68,16 @@ async function _relogin(code, delay = 3000) {
     reloginTimer = null;
     if (currentCode !== code) return;
     try {
+        // Without a viewer password, the login always works. Thus check first
+        // that the event exists and that the host did not end the viewer sessions.
+        const event = await api.getEvent(code);
+        if (currentCode !== code || !_applyEvent(event)) return;
         const res = await api.viewerLogin(code, '', AppStorage.getViewerSession());
         if (currentCode !== code) return;
         if (res.ok) { await _enterViewer(code, res.session_id); return; }
     } catch (err) {
         if (currentCode !== code) return;
+        if (_eventGone(err)) { exitViewer(true); return; }
         if (err.status === 401 || /password/i.test(err.message || '')) {
             _clearTimers();
             _pendingCode = code;
@@ -81,20 +99,75 @@ window.addEventListener('DOMContentLoaded', () => {
         return;
     }
     const savedCode = AppStorage.getEventCode('viewer');
-    const savedSid  = AppStorage.getViewerSession();
-    if (savedCode && savedSid) {
+    // A saved code is sufficient. The session can be missing after a 401 while the
+    // network was down. The login gives a new session.
+    if (savedCode) {
         document.getElementById('code-input').value = savedCode;
-        viewerEnter();
+        viewerEnter({ auto: true });
     }
 });
 
+// The server says that the event does not exist (for example, a cleanup deleted
+// its database). A network error, a timeout, or a server error is not this.
+function _eventGone(err) {
+    return err?.status === 404 && /event not found/i.test(err.message || '');
+}
+
+// An error that can go away: no answer from the server, a timeout, too many
+// requests, or a server error. Then the screen tries again and keeps its data.
+function _transient(err) {
+    return !err?.status || err.status === 429 || err.status >= 500;
+}
+
+const _epochOf = event => (Number.isInteger(event?.viewer_epoch) ? event.viewer_epoch : 0);
+
+// Use the viewer settings of the event. Return false when the host ended the
+// viewer sessions after this screen entered: then the screen exits.
+function _applyEvent(event) {
+    const epoch = _epochOf(event);
+    const saved = AppStorage.getViewerEpoch();
+    if (saved === null) AppStorage.saveViewerEpoch(epoch); // a screen of an older version
+    else if (saved !== epoch) { exitViewer(true); return false; }
+    _applySettings(event);
+    return true;
+}
+
+function _applySettings(event) {
+    const admin = event?.viewer_autoscroll !== false;
+    if (admin !== _adminAutoScroll) {
+        _adminAutoScroll = admin;
+        _localAutoScroll = null;
+        // After the entry, start or stop the scroll now. During the entry, `_enterViewer` starts it.
+        if (refreshInterval) startAutoScroll();
+        else _showAutoScroll(_autoScrollOn());
+    }
+}
+
 // ── Entry ──────────────────────────────────────────────────────────────────
-async function viewerEnter() {
+// `auto`: the page opens again with the saved code (for example, after a power
+// cut). Then the screen shows no alerts. When the event does not exist or the
+// host ended the viewer sessions, the screen forgets the code. When the network
+// fails, the screen tries again and keeps the saved data.
+async function viewerEnter({ auto = false } = {}) {
+    clearTimeout(startTimer);
+    startTimer = null;
+    _entryEpoch = null;
     const code = document.getElementById('code-input').value.trim().toUpperCase();
-    if (code.length !== CONFIG.CODE_LENGTH) { alert('Invalid code'); return; }
+    if (code.length !== CONFIG.CODE_LENGTH) { if (!auto) alert('Invalid code'); return; }
+    const retry = () => { startTimer = setTimeout(() => { startTimer = null; viewerEnter({ auto: true }); }, 10000); };
 
     try { eventObj = await api.getEvent(code); }
-    catch (err) { alert('Event not found: ' + err.message); return; }
+    catch (err) {
+        if (auto && _eventGone(err)) exitViewer(true);
+        else if (auto && _transient(err)) retry();
+        else alert('Event not found: ' + err.message);
+        return;
+    }
+    // A saved entry must have the epoch of the event. A manual entry starts a new
+    // epoch. It does not change the saved data before the login works: a
+    // cancelled entry must not change the saved entry of a different event.
+    if (auto) { if (!_applyEvent(eventObj)) return; }
+    else { _entryEpoch = _epochOf(eventObj); _applySettings(eventObj); }
 
     const savedSid = AppStorage.getViewerSession();
     try {
@@ -106,7 +179,9 @@ async function viewerEnter() {
             _showPasswordScreen();
             return;
         }
-        alert('Error: ' + err.message);
+        if (auto && _eventGone(err)) exitViewer(true);
+        else if (auto && _transient(err)) retry();
+        else alert('Error: ' + err.message);
     }
 }
 
@@ -142,6 +217,8 @@ async function submitViewerPassword() {
 async function _enterViewer(code, sessionId) {
     AppStorage.saveEventCode(code, 'viewer');
     AppStorage.saveViewerSession(sessionId);
+    if (_entryEpoch !== null) AppStorage.saveViewerEpoch(_entryEpoch);
+    _entryEpoch = null;
     currentCode  = code;
     _pendingCode = null;
 
@@ -165,7 +242,15 @@ function exitViewer(silent = false) {
     _clearTimers();
     AppStorage.clearEventCode('viewer');
     AppStorage.clearViewerSession();
+    AppStorage.clearViewerEpoch();
     currentCode = null;
+    _pendingCode = null;
+    _entryEpoch = null;
+    clearTimeout(controlsTimer);
+    controlsTimer = null;
+    document.querySelector('.viewer-controls')?.classList.remove('is-shown');
+    _localAutoScroll = null;
+    document.getElementById('code-input').value = '';
     document.getElementById('results-screen').classList.add('hidden');
     document.getElementById('viewer-pw-screen').classList.add('hidden');
     document.getElementById('code-screen').classList.remove('hidden');
@@ -175,10 +260,12 @@ function exitViewer(silent = false) {
 async function _loadAndRender() {
     if (!currentCode) return;
     try {
+        const code = currentCode;
         [eventObj, distancesInfo] = await Promise.all([
-            api.getEvent(currentCode),
-            api.getDistances(currentCode),
+            api.getEvent(code),
+            api.getDistances(code),
         ]);
+        if (currentCode !== code || !_applyEvent(eventObj)) return;
 
         if (eventObj.status === 'created') {
             // Pre-competition: show participant roster by lane + shift
@@ -191,6 +278,8 @@ async function _loadAndRender() {
         }
     } catch (err) {
         console.error('Viewer error:', err);
+        // The event does not exist any more. Forget it. Other errors keep the saved data.
+        if (_eventGone(err)) { if (currentCode) exitViewer(true); return; }
         // The session ended (for example, the host set a viewer password). Log in again.
         // Forget the session first. Otherwise the login gives the same session again.
         if (err.status === 401) {
@@ -347,7 +436,11 @@ function _formatGroupTitle(arr) {
     return arr.filter(i => i !== 'unknown').map(i => m[i] || i).join(' - ');
 }
 
-// The switch on the page. It keeps the choice, so a reload does not change it.
+function _autoScrollOn() {
+    return _localAutoScroll ?? _adminAutoScroll;
+}
+
+// The hidden switch on the page. It shows the state of the scroll.
 function _showAutoScroll(on) {
     const el = document.getElementById('autoscroll-toggle');
     if (!el) return;
@@ -355,9 +448,18 @@ function _showAutoScroll(on) {
     el.classList.toggle('is-on', on);
 }
 
+// A tap in the top right corner shows the hidden controls for 5 seconds. A touch
+// screen has no pointer, so it cannot show them with the hover.
+function showViewerControls(element) {
+    element.classList.add('is-shown');
+    clearTimeout(controlsTimer);
+    controlsTimer = setTimeout(() => { controlsTimer = null; element.classList.remove('is-shown'); }, 5000);
+}
+
+// The switch changes the scroll on this screen until the host changes the setting or the page opens again.
 function toggleAutoScroll() {
-    const on = !AppStorage.getViewerAutoScroll();
-    AppStorage.saveViewerAutoScroll(on);
+    const on = !_autoScrollOn();
+    _localAutoScroll = on;
     clearInterval(scrollInterval);
     scrollInterval = null;
     _showAutoScroll(on);
@@ -365,10 +467,11 @@ function toggleAutoScroll() {
 }
 
 function startAutoScroll() {
-    const on = AppStorage.getViewerAutoScroll();
+    const on = _autoScrollOn();
     _showAutoScroll(on);
-    if (!on) return;
     clearInterval(scrollInterval);
+    scrollInterval = null;
+    if (!on) return;
     let pos = window.scrollY || 0; // continue from the place where the user is
     scrollInterval = setInterval(() => {
         pos += 0.5;
@@ -387,4 +490,5 @@ registerActions({
     submitViewerPassword: () => submitViewerPassword(),
     exitViewer: () => exitViewer(),
     toggleAutoScroll: () => toggleAutoScroll(),
+    showViewerControls: element => showViewerControls(element),
 });

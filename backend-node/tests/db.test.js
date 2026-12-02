@@ -201,10 +201,9 @@ test("migrations run once, in order, and refuse a newer database", (t) => {
   assert.throws(() => migrate(connection), /newer version/);
 });
 
-test("a lane needs its password, and the schema is one migration", (t) => {
+test("a lane needs its password", (t) => {
   const { pool } = makePool(t);
   const db = pool.create("ABC1", init);
-  assert.equal(migrations.length, 1);
   assert.throws(() => db.run("INSERT INTO lanes (lane, password_hash, created_at) VALUES (4, 'h', 'now')"), /NOT NULL/);
   db.run("INSERT INTO lanes (lane, password_hash, created_at, password) VALUES (4, 'h', 'now', 'ABC123')");
   assert.equal(db.get("SELECT password FROM lanes WHERE lane = 4").password, "ABC123");
@@ -242,4 +241,41 @@ test("the pool closes every database at stop, also a pinned one, and a double cl
   assert.equal(db.closed, true);
   db.close();
   db.unpin();
+});
+
+test("a database of schema 1 gets the viewer settings with their defaults, and keeps its data", (t) => {
+  const dir = tempDir(t);
+  const connection = new DatabaseSync(path.join(dir, "OLD1.db"));
+  connection.exec(migrations[0]);
+  connection.exec("PRAGMA user_version = 1");
+  connection.exec("INSERT INTO event (id, code, shots_count, created_at) VALUES (1, 'OLD1', 6, 'now')");
+  connection.close();
+  const pool = new DatabasePool({ dir, publish() {}, revoke() {} });
+  t.after(() => pool.closeAll());
+  const db = pool.get("OLD1");
+  assert.equal(db.get("PRAGMA user_version").user_version, migrations.length);
+  assert.deepEqual(
+    { ...db.get("SELECT code, viewer_autoscroll, viewer_epoch FROM event") },
+    { code: "OLD1", viewer_autoscroll: 1, viewer_epoch: 0 },
+  );
+  assert.throws(() => db.run("UPDATE event SET viewer_autoscroll = 2"), /CHECK/);
+});
+
+test("an open database whose file a cleanup deleted gives status 404", (t) => {
+  const { pool } = makePool(t);
+  pool.create("GONE1", init);
+  assert.ok(pool.get("GONE1"));
+  for (const suffix of ["", "-wal", "-shm"]) fs.rmSync(path.join(pool.dir, `GONE1.db${suffix}`), { force: true });
+  assert.throws(() => pool.get("GONE1"), (error) => error instanceof HttpError && error.status === 404);
+  assert.equal(pool.open.has("GONE1"), false);
+});
+
+test("a new event with the code of a deleted open event closes the old database", (t) => {
+  const { pool } = makePool(t);
+  const old = pool.create("GONE2", init);
+  for (const suffix of ["", "-wal", "-shm"]) fs.rmSync(path.join(pool.dir, `GONE2.db${suffix}`), { force: true });
+  const fresh = pool.create("GONE2", init);
+  assert.equal(old.closed, true);
+  assert.notEqual(fresh, old);
+  assert.equal(pool.get("GONE2"), fresh);
 });

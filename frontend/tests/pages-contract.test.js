@@ -25,6 +25,7 @@ test('every API method works against the Node server', async t => {
 
     assert.deepEqual(await api(`getEvent('${code}')`), {
         code, shots_count: 6, status: 'created', created_at: (await api(`getEvent('${code}')`)).created_at, started_at: null, finished_at: null,
+        viewer_autoscroll: true, viewer_epoch: 0,
     });
     assert.equal((await api(`updateEvent('${code}', { shots_count: 6 })`)).message, 'Event updated');
 
@@ -101,6 +102,7 @@ test('every API method works against the Node server', async t => {
 
     assert.equal((await api(`deleteParticipantResults('${code}', ${added.id})`)).message, 'Results deleted');
     assert.equal((await api(`resetLaneSession('${code}', 1)`)).message, 'Session for lane 1 reset');
+    assert.deepEqual(await api(`endViewerSessions('${code}')`), { message: 'Viewer sessions ended', ended: 1, viewer_epoch: 1 });
 
     const methods = b.run(`Object.getOwnPropertyNames(APIClient.prototype).filter(name => name !== 'constructor' && name !== 'request' && !name.startsWith('_')).sort()`);
     assert.deepEqual([...b.run('__called')].sort(), plain(methods));

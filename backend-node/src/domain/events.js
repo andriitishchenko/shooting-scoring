@@ -3,10 +3,12 @@ import { hashToken, newToken, randomCode } from "../security/passwords.js";
 
 const now = () => new Date().toISOString();
 
+// The viewer screens read `viewer_autoscroll` and `viewer_epoch` from the event.
 export function getEvent(db) {
-  return db.get(
-    "SELECT code, shots_count, status, created_at, started_at, finished_at FROM event",
+  const event = db.get(
+    "SELECT code, shots_count, status, created_at, started_at, finished_at, viewer_autoscroll, viewer_epoch FROM event",
   );
+  return { ...event, viewer_autoscroll: Boolean(event.viewer_autoscroll) };
 }
 export const eventStatus = (db) => db.get("SELECT status FROM event").status;
 

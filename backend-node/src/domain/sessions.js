@@ -162,6 +162,23 @@ export function createSessions({ hasher, throttle, sessionDays, now = Date.now }
     });
   }
 
+  // End the sessions of all viewer screens. The new `viewer_epoch` stays in the
+  // event. A viewer screen that was offline sees it at its next read and exits.
+  // Without a viewer password, a login is open, so the end of the sessions
+  // alone does not stop a screen.
+  function endViewers(db) {
+    return db.tx(() => {
+      db.run("UPDATE event SET viewer_epoch = viewer_epoch + 1 WHERE id = 1");
+      const { viewer_epoch } = db.get("SELECT viewer_epoch FROM event");
+      // Count only the sessions that did not expire. The old rows stay until the next login.
+      const { count } = db.get("SELECT count(*) AS count FROM sessions WHERE role = 'viewer' AND expires_at > ?", now());
+      // The message goes first. Then the sockets of the viewers close.
+      db.notify({ type: "viewer_sessions_ended", viewer_epoch });
+      revoke(db, "role = 'viewer'");
+      return { message: "Viewer sessions ended", ended: count, viewer_epoch };
+    });
+  }
+
   // Give a lane a new password, and a session for the device that asked. The old sessions end.
   // Call it inside a transaction.
   function recreateLane(db, lane, password, hash) {
@@ -178,5 +195,5 @@ export function createSessions({ hasher, throttle, sessionDays, now = Date.now }
     return issue(db, "lane", lane);
   }
 
-  return { authenticate, requireRole, requireReader, login, loginLane, listLanes, resetLane, recreateLane, revoke };
+  return { authenticate, requireRole, requireReader, login, loginLane, listLanes, resetLane, recreateLane, endViewers, revoke };
 }

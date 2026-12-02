@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { once } from "node:events";
 import { WebSocket } from "ws";
 import { runningEvent, startApp, connectSocket, waitFor, wait } from "./helpers.js";
@@ -205,4 +207,62 @@ test("the server closes all sockets when it stops", async (t) => {
   const socket = await connectSocket(base, event.code, event.host);
   await app.close();
   assert.equal(await socket.closed, 1001);
+});
+
+test("the host ends all viewer sessions: the viewers get a message, then their sockets close, and the epoch grows", async (t) => {
+  const { base, event, lane, request } = await runningEvent(t);
+  await request("PATCH", `/api/properties/${event.code}`, { viewer_password: "viewer-password-1" }, event.host);
+  const login = async () =>
+    (await request("POST", `/api/sessions/${event.code}/viewer`, { password: "viewer-password-1" })).data.session_id;
+  const [one, two] = [await login(), await login()];
+  const viewerSockets = [await connectSocket(base, event.code, one), await connectSocket(base, event.code, two)];
+  const hostSocket = await connectSocket(base, event.code, event.host);
+  const laneSocket = await connectSocket(base, event.code, lane.session_id);
+  t.after(() => [...viewerSockets, hostSocket, laneSocket].forEach((s) => s.terminate()));
+  for (const s of [...viewerSockets, hostSocket, laneSocket]) s.messages.length = 0;
+
+  assert.equal((await request("DELETE", `/api/sessions/${event.code}/viewers`, undefined, one)).status, 401);
+  assert.equal((await request("DELETE", `/api/sessions/${event.code}/viewers`)).status, 401);
+  const answer = await request("DELETE", `/api/sessions/${event.code}/viewers`, undefined, event.host);
+  assert.equal(answer.status, 200);
+  assert.deepEqual(answer.data, { message: "Viewer sessions ended", ended: 2, viewer_epoch: 1 });
+
+  for (const s of viewerSockets) {
+    assert.equal(await s.closed, 4001);
+    assert.deepEqual(s.messages, [{ type: "viewer_sessions_ended", viewer_epoch: 1 }]);
+  }
+  assert.equal(hostSocket.readyState, WebSocket.OPEN);
+  assert.equal(laneSocket.readyState, WebSocket.OPEN);
+  assert.equal((await request("GET", `/api/events/${event.code}`)).data.viewer_epoch, 1);
+  assert.equal((await request("GET", `/api/results/${event.code}/leaderboard`, undefined, one)).status, 401);
+  assert.equal((await request("GET", `/api/results/${event.code}/leaderboard`, undefined, lane.session_id)).status, 403);
+  assert.equal((await request("PATCH", `/api/events/${event.code}`, { shots_count: 6 }, event.host)).status, 200);
+
+  // A second end without viewers still makes a new epoch.
+  const again = await request("DELETE", `/api/sessions/${event.code}/viewers`, undefined, event.host);
+  assert.deepEqual(again.data, { message: "Viewer sessions ended", ended: 0, viewer_epoch: 2 });
+});
+
+test("a viewer socket of an event whose database a cleanup deleted is rejected", async (t) => {
+  const { base, event, request, dataDir } = await runningEvent(t);
+  const viewer = (await request("POST", `/api/sessions/${event.code}/viewer`, {})).data.session_id;
+  for (const suffix of ["", "-wal", "-shm"]) fs.rmSync(path.join(dataDir, `${event.code}.db${suffix}`), { force: true });
+  const answer = await request("GET", `/api/events/${event.code}`);
+  assert.deepEqual([answer.status, answer.data.detail], [404, "Event not found"]);
+  const socket = await connectSocket(base, event.code, viewer);
+  assert.equal(await socket.closed, 1008);
+});
+
+test("the count of ended viewer sessions does not include expired sessions", async (t) => {
+  const { app, event, request } = await runningEvent(t);
+  const first = (await request("POST", `/api/sessions/${event.code}/viewer`, {})).data.session_id;
+  await request("POST", `/api/sessions/${event.code}/viewer`, {});
+  // The first session expires. The row stays until the next login.
+  const db = app.pool.get(event.code);
+  const rows = db.all("SELECT token_hash FROM sessions WHERE role = 'viewer' ORDER BY created_at, token_hash");
+  assert.equal(rows.length, 2);
+  db.run("UPDATE sessions SET expires_at = ? WHERE role = 'viewer' AND token_hash = (SELECT token_hash FROM sessions WHERE role = 'viewer' ORDER BY created_at LIMIT 1)", Date.now() - 1000);
+  assert.ok(first);
+  const answer = await request("DELETE", `/api/sessions/${event.code}/viewers`, undefined, event.host);
+  assert.equal(answer.data.ended, 1);
 });
