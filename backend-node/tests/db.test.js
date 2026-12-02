@@ -201,9 +201,10 @@ test("migrations run once, in order, and refuse a newer database", (t) => {
   assert.throws(() => migrate(connection), /newer version/);
 });
 
-test("a lane needs its password", (t) => {
+test("a lane needs its password, and the schema is one migration", (t) => {
   const { pool } = makePool(t);
   const db = pool.create("ABC1", init);
+  assert.equal(migrations.length, 1);
   assert.throws(() => db.run("INSERT INTO lanes (lane, password_hash, created_at) VALUES (4, 'h', 'now')"), /NOT NULL/);
   db.run("INSERT INTO lanes (lane, password_hash, created_at, password) VALUES (4, 'h', 'now', 'ABC123')");
   assert.equal(db.get("SELECT password FROM lanes WHERE lane = 4").password, "ABC123");
@@ -243,22 +244,12 @@ test("the pool closes every database at stop, also a pinned one, and a double cl
   db.unpin();
 });
 
-test("a database of schema 1 gets the viewer settings with their defaults, and keeps its data", (t) => {
-  const dir = tempDir(t);
-  const connection = new DatabaseSync(path.join(dir, "OLD1.db"));
-  connection.exec(migrations[0]);
-  connection.exec("PRAGMA user_version = 1");
-  connection.exec("INSERT INTO event (id, code, shots_count, created_at) VALUES (1, 'OLD1', 6, 'now')");
-  connection.close();
-  const pool = new DatabasePool({ dir, publish() {}, revoke() {} });
-  t.after(() => pool.closeAll());
-  const db = pool.get("OLD1");
-  assert.equal(db.get("PRAGMA user_version").user_version, migrations.length);
-  assert.deepEqual(
-    { ...db.get("SELECT code, viewer_autoscroll, viewer_epoch FROM event") },
-    { code: "OLD1", viewer_autoscroll: 1, viewer_epoch: 0 },
-  );
+test("a new event has the viewer settings with their defaults", (t) => {
+  const { pool } = makePool(t);
+  const db = pool.create("VIEW1", init);
+  assert.deepEqual({ ...db.get("SELECT viewer_autoscroll, viewer_epoch FROM event") }, { viewer_autoscroll: 1, viewer_epoch: 0 });
   assert.throws(() => db.run("UPDATE event SET viewer_autoscroll = 2"), /CHECK/);
+  assert.throws(() => db.run("UPDATE event SET viewer_epoch = -1"), /CHECK/);
 });
 
 test("an open database whose file a cleanup deleted gives status 404", (t) => {
