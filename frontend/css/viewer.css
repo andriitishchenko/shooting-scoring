@@ -8,9 +8,12 @@
     top: 0;
     right: 0;
     z-index: 999;
-    width: 440px;
-    height: 88px;
-    cursor: pointer; /* iOS shows the hover state only on an element that it can click */
+    width: 340px;
+    height: 80px;
+}
+/* A touch screen: iOS shows the hover state only on an element that it can click. */
+@media (hover: none) {
+    .viewer-controls { cursor: pointer; }
 }
 .viewer-controls .viewer-exit-btn,
 .viewer-controls .viewer-scroll-switch {

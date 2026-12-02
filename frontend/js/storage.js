@@ -79,13 +79,27 @@ class AppStorage {
     }
 
     // ── Viewer epoch (the host ends all viewer sessions with a new epoch) ───
+    // One value for each event code. Two windows of one browser can show two
+    // events, and the epoch of one event must not change the other.
     // Return null when nothing is saved or the saved value is not a number.
-    static saveViewerEpoch(epoch)       { this.set('viewer_epoch', epoch); }
-    static getViewerEpoch() {
-        const epoch = this.get('viewer_epoch');
+    static _viewerEpochs() {
+        const all = this.get('viewer_epochs');
+        return all && typeof all === 'object' && !Array.isArray(all) ? all : {};
+    }
+    static saveViewerEpoch(code, epoch) {
+        const all = this._viewerEpochs();
+        all[code] = epoch;
+        this.set('viewer_epochs', all);
+    }
+    static getViewerEpoch(code) {
+        const epoch = Object.prototype.hasOwnProperty.call(this._viewerEpochs(), code) ? this._viewerEpochs()[code] : null;
         return Number.isInteger(epoch) && epoch >= 0 ? epoch : null;
     }
-    static clearViewerEpoch()           { this.remove('viewer_epoch'); }
+    static clearViewerEpoch(code) {
+        const all = this._viewerEpochs();
+        delete all[code];
+        this.set('viewer_epochs', all);
+    }
 
     // ── Client lane ─────────────────────────────────────────────────────────
     static saveLane(lane)               { this.set('client_lane', lane); }

@@ -638,6 +638,9 @@ async function removeParticipant(pid) {
 // SETTINGS
 // ============================================================
 let _viewerPasswordConfigured = false;
+// The auto-scroll value when the settings opened. A save sends it only when the
+// host changed it, so a save does not undo the change of a different admin device.
+let _viewerAutoScroll = true;
 async function openSettingsModal() {
     try {
         const props = await api.getProperties(currentCode);
@@ -647,7 +650,8 @@ async function openSettingsModal() {
         _viewerPasswordConfigured = props.viewer_password_configured === true;
         document.getElementById('setting-allow-add').checked = props.client_allow_add_participant !== false;
         document.getElementById('setting-lane-count').value = props.lane_count ?? CONFIG.LANE_COUNT;
-        document.getElementById('setting-viewer-autoscroll').checked = props.viewer_autoscroll !== false;
+        _viewerAutoScroll = props.viewer_autoscroll !== false;
+        document.getElementById('setting-viewer-autoscroll').checked = _viewerAutoScroll;
     } catch (err) {
         alert('Could not load the settings: ' + err.message);
         return;
@@ -674,9 +678,9 @@ async function saveSettings() {
             throw new Error('The number of lanes must be from 1 to 999.');
         const updates = {
             client_allow_add_participant: allowAdd,
-            lane_count: laneCount,
-            viewer_autoscroll: autoScroll
+            lane_count: laneCount
         };
+        if (autoScroll !== _viewerAutoScroll) updates.viewer_autoscroll = autoScroll;
         if (hostPw) updates.host_password = hostPw;
         if (viewerPw) updates.viewer_password = viewerPw;
         // Remove the password only when one exists. The server ends the viewer sessions then.
@@ -684,6 +688,7 @@ async function saveSettings() {
 
         await api.updateProperties(currentCode, updates);
         if (hostPw) AppStorage.saveHostPassword(hostPw);
+        if ('viewer_autoscroll' in updates) _viewerAutoScroll = autoScroll;
         if (viewerPw) _viewerPasswordConfigured = true;
         else if (updates.viewer_password === '') _viewerPasswordConfigured = false;
         _updateHeaderDisplay();

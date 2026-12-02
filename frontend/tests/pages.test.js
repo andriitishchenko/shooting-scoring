@@ -235,10 +235,10 @@ test('host settings read and write the allow-add flag as a boolean', async () =>
     b.get('setting-host-pw').value = '';
     b.get('setting-viewer-pw').value = '';
     await b.run('saveSettings()');
-    assert.deepEqual(JSON.parse(JSON.stringify(saved)), [{ client_allow_add_participant: true, lane_count: 12, viewer_autoscroll: true }]);
+    assert.deepEqual(JSON.parse(JSON.stringify(saved)), [{ client_allow_add_participant: true, lane_count: 12 }]);
     b.get('setting-allow-add').checked = false;
     await b.run('saveSettings()');
-    assert.deepEqual(JSON.parse(JSON.stringify(saved.at(-1))), { client_allow_add_participant: false, lane_count: 12, viewer_autoscroll: true });
+    assert.deepEqual(JSON.parse(JSON.stringify(saved.at(-1))), { client_allow_add_participant: false, lane_count: 12 });
     b.get('setting-lane-count').value = '40';
     await b.run('saveSettings()');
     assert.equal(saved.at(-1).lane_count, 40);
@@ -261,7 +261,7 @@ test('a settings save in public mode does not send a removal of the viewer passw
     assert.equal(b.get('setting-viewer-public').checked, true);
     b.get('setting-lane-count').value = '30';
     await b.run('saveSettings()');
-    assert.deepEqual(saved.at(-1), { client_allow_add_participant: true, lane_count: 30, viewer_autoscroll: true });
+    assert.deepEqual(saved.at(-1), { client_allow_add_participant: true, lane_count: 30 });
 });
 
 test('a settings save removes a viewer password that exists when public mode is selected', async () => {
@@ -827,7 +827,7 @@ test('a fast second click on a copy link button shows the label again after the 
 const viewerSaved = b => ({
     code: b.storage.getEventCode('viewer'),
     session: b.storage.getViewerSession(),
-    epoch: b.storage.getViewerEpoch(),
+    epoch: b.storage.getViewerEpoch('ABC123'),
     codeScreen: !b.get('code-screen').classList.contains('hidden'),
 });
 const httpError = (status, message) => Object.assign(new Error(message), { status });
@@ -935,7 +935,7 @@ test('a screen that opens again with a saved code tries again after a network er
     });
     b.storage.saveEventCode('ABC123', 'viewer');
     b.storage.saveViewerSession('viewer-token');
-    b.storage.saveViewerEpoch(0);
+    b.storage.saveViewerEpoch('ABC123', 0);
     b.get('code-input').value = 'ABC123';
     await b.run('viewerEnter({ auto: true })');
     assert.deepEqual(b.alerts, []);
@@ -964,7 +964,7 @@ test('a screen that opens again forgets a saved code of a deleted event, without
     const { b } = viewerContext({ async getEvent() { throw httpError(404, 'Event not found'); } });
     b.storage.saveEventCode('ABC123', 'viewer');
     b.storage.saveViewerSession('viewer-token');
-    b.storage.saveViewerEpoch(0);
+    b.storage.saveViewerEpoch('ABC123', 0);
     b.get('code-input').value = 'ABC123';
     await b.run('viewerEnter({ auto: true })');
     assert.deepEqual(b.alerts, []);
@@ -979,7 +979,7 @@ test('a screen that was off when the host ended the sessions forgets the code wh
     });
     b.storage.saveEventCode('ABC123', 'viewer');
     b.storage.saveViewerSession('viewer-token');
-    b.storage.saveViewerEpoch(4);
+    b.storage.saveViewerEpoch('ABC123', 4);
     b.get('code-input').value = 'ABC123';
     await b.run('viewerEnter({ auto: true })');
     assert.equal(logins, 0);
@@ -1016,11 +1016,14 @@ test('the host settings show and save the auto-scroll setting of the viewer scre
     });
     await b.run('openSettingsModal()');
     assert.equal(b.get('setting-viewer-autoscroll').checked, false);
+    // A save without a change does not send the value. It cannot undo the change of a different admin device.
     await b.run('saveSettings()');
-    assert.equal(saved.at(-1).viewer_autoscroll, false);
+    assert.equal('viewer_autoscroll' in saved.at(-1), false);
     b.get('setting-viewer-autoscroll').checked = true;
     await b.run('saveSettings()');
     assert.equal(saved.at(-1).viewer_autoscroll, true);
+    await b.run('saveSettings()');
+    assert.equal('viewer_autoscroll' in saved.at(-1), false, 'the saved value is the new start value');
 });
 
 // ── Code review fixes ────────────────────────────────────────────────────────
@@ -1035,10 +1038,11 @@ for (const [name, login] of [
         });
         b.storage.saveEventCode('AAA111', 'viewer');
         b.storage.saveViewerSession('session-a');
-        b.storage.saveViewerEpoch(3);
+        b.storage.saveViewerEpoch('AAA111', 3);
         b.get('code-input').value = 'BBB222';
         await b.run('viewerEnter()');
-        assert.equal(b.storage.getViewerEpoch(), 3);
+        assert.equal(b.storage.getViewerEpoch('AAA111'), 3);
+        assert.equal(b.storage.getViewerEpoch('BBB222'), null);
         assert.equal(b.storage.getEventCode('viewer'), 'AAA111');
     });
 }
@@ -1049,10 +1053,10 @@ test('a password entry after a manual entry saves the epoch of the new event', a
         async getEvent() { return { status: 'created', viewer_epoch: 6 }; },
         async viewerLogin(code, pw) { if (!pw) throw httpError(401, 'Invalid viewer password'); password = pw; return { ok: true, session_id: 'with-password' }; },
     });
-    b.storage.saveViewerEpoch(1);
+    b.storage.saveViewerEpoch('ABC123', 1);
     b.get('code-input').value = 'ABC123';
     await b.run('viewerEnter()');
-    assert.equal(b.storage.getViewerEpoch(), 1, 'nothing changes before the login');
+    assert.equal(b.storage.getViewerEpoch('ABC123'), 1, 'nothing changes before the login');
     b.get('viewer-pw-input').value = 'viewer-password-1';
     await b.run('submitViewerPassword()');
     assert.equal(password, 'viewer-password-1');
@@ -1066,7 +1070,7 @@ test('a login again after a session change keeps the saved epoch', async () => {
     b.get('code-input').value = 'ABC123';
     await b.run('viewerEnter()');
     await sockets[0].handlers.session_rejected({ type: 'session_rejected' });
-    assert.equal(b.storage.getViewerEpoch(), 2);
+    assert.equal(b.storage.getViewerEpoch('ABC123'), 2);
     epoch = 3;
     await b.run('_loadAndRender()');
     assert.equal(viewerSaved(b).codeScreen, true, 'the old epoch still makes the screen exit');
@@ -1075,7 +1079,7 @@ test('a login again after a session change keeps the saved epoch', async () => {
 test('the page opens a saved code also when the saved session is missing', async () => {
     const { b } = viewerContext({ async getEvent() { return { status: 'created', viewer_epoch: 0 }; } });
     b.storage.saveEventCode('ABC123', 'viewer');
-    b.storage.saveViewerEpoch(0);
+    b.storage.saveViewerEpoch('ABC123', 0);
     for (const fn of b.windowListeners.DOMContentLoaded ?? []) fn();
     await tick();
     await tick();
@@ -1114,4 +1118,37 @@ test('a tap in the corner shows the hidden controls for 5 seconds', async () => 
     assert.match(html, /<div class="viewer-controls" data-click="showViewerControls">/);
     const css = fs.readFileSync(require('node:path').join(__dirname, '../css/viewer.css'), 'utf8');
     assert.match(css, /\.viewer-controls\.is-shown \.viewer-exit-btn/);
+});
+
+test('two windows of one browser with two events do not make each other exit', async () => {
+    let epoch = 1;
+    const { b } = viewerContext({ async getEvent() { return { status: 'created', viewer_epoch: epoch }; } });
+    b.get('code-input').value = 'ABC123';
+    await b.run('viewerEnter()');
+    // A second window enters a different event (epoch 0). It shares localStorage.
+    b.storage.saveEventCode('XYZ999', 'viewer');
+    b.storage.saveViewerSession('session-xyz');
+    b.storage.saveViewerEpoch('XYZ999', 0);
+    await b.run('_loadAndRender()');
+    assert.equal(b.get('results-screen').classList.contains('hidden'), false, 'this window stays');
+    // The host of ABC123 ends its viewer sessions. This window exits. The data of the other window stays.
+    epoch = 2;
+    await b.run('_loadAndRender()');
+    assert.equal(b.get('code-screen').classList.contains('hidden'), false);
+    assert.equal(b.storage.getEventCode('viewer'), 'XYZ999');
+    assert.equal(b.storage.getViewerSession(), 'session-xyz');
+    assert.equal(b.storage.getViewerEpoch('XYZ999'), 0);
+    assert.equal(b.storage.getViewerEpoch('ABC123'), null);
+});
+
+test('the saved epochs ignore damaged data', () => {
+    const { b } = viewerContext();
+    b.values.set('viewer_epochs', '{broken');
+    assert.equal(b.storage.getViewerEpoch('ABC123'), null);
+    b.values.set('viewer_epochs', JSON.stringify({ ABC123: -1, XYZ999: 'x' }));
+    assert.equal(b.storage.getViewerEpoch('ABC123'), null);
+    assert.equal(b.storage.getViewerEpoch('XYZ999'), null);
+    assert.equal(b.storage.getViewerEpoch('toString'), null);
+    b.storage.saveViewerEpoch('ABC123', 2);
+    assert.equal(b.storage.getViewerEpoch('ABC123'), 2);
 });

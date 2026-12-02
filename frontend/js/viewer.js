@@ -71,13 +71,13 @@ async function _relogin(code, delay = 3000) {
         // Without a viewer password, the login always works. Thus check first
         // that the event exists and that the host did not end the viewer sessions.
         const event = await api.getEvent(code);
-        if (currentCode !== code || !_applyEvent(event)) return;
+        if (currentCode !== code || !_applyEvent(event, code)) return;
         const res = await api.viewerLogin(code, '', AppStorage.getViewerSession());
         if (currentCode !== code) return;
         if (res.ok) { await _enterViewer(code, res.session_id); return; }
     } catch (err) {
         if (currentCode !== code) return;
-        if (_eventGone(err)) { exitViewer(true); return; }
+        if (_eventGone(err)) { exitViewer(true, code); return; }
         if (err.status === 401 || /password/i.test(err.message || '')) {
             _clearTimers();
             _pendingCode = code;
@@ -121,13 +121,13 @@ function _transient(err) {
 
 const _epochOf = event => (Number.isInteger(event?.viewer_epoch) ? event.viewer_epoch : 0);
 
-// Use the viewer settings of the event. Return false when the host ended the
-// viewer sessions after this screen entered: then the screen exits.
-function _applyEvent(event) {
+// Use the viewer settings of the event `code`. Return false when the host ended
+// the viewer sessions after this screen entered: then the screen exits.
+function _applyEvent(event, code) {
     const epoch = _epochOf(event);
-    const saved = AppStorage.getViewerEpoch();
-    if (saved === null) AppStorage.saveViewerEpoch(epoch); // a screen of an older version
-    else if (saved !== epoch) { exitViewer(true); return false; }
+    const saved = AppStorage.getViewerEpoch(code);
+    if (saved === null) AppStorage.saveViewerEpoch(code, epoch); // a screen of an older version
+    else if (saved !== epoch) { exitViewer(true, code); return false; }
     _applySettings(event);
     return true;
 }
@@ -158,7 +158,7 @@ async function viewerEnter({ auto = false } = {}) {
 
     try { eventObj = await api.getEvent(code); }
     catch (err) {
-        if (auto && _eventGone(err)) exitViewer(true);
+        if (auto && _eventGone(err)) exitViewer(true, code);
         else if (auto && _transient(err)) retry();
         else alert('Event not found: ' + err.message);
         return;
@@ -166,7 +166,7 @@ async function viewerEnter({ auto = false } = {}) {
     // A saved entry must have the epoch of the event. A manual entry starts a new
     // epoch. It does not change the saved data before the login works: a
     // cancelled entry must not change the saved entry of a different event.
-    if (auto) { if (!_applyEvent(eventObj)) return; }
+    if (auto) { if (!_applyEvent(eventObj, code)) return; }
     else { _entryEpoch = _epochOf(eventObj); _applySettings(eventObj); }
 
     const savedSid = AppStorage.getViewerSession();
@@ -179,7 +179,7 @@ async function viewerEnter({ auto = false } = {}) {
             _showPasswordScreen();
             return;
         }
-        if (auto && _eventGone(err)) exitViewer(true);
+        if (auto && _eventGone(err)) exitViewer(true, code);
         else if (auto && _transient(err)) retry();
         else alert('Error: ' + err.message);
     }
@@ -217,7 +217,7 @@ async function submitViewerPassword() {
 async function _enterViewer(code, sessionId) {
     AppStorage.saveEventCode(code, 'viewer');
     AppStorage.saveViewerSession(sessionId);
-    if (_entryEpoch !== null) AppStorage.saveViewerEpoch(_entryEpoch);
+    if (_entryEpoch !== null) AppStorage.saveViewerEpoch(code, _entryEpoch);
     _entryEpoch = null;
     currentCode  = code;
     _pendingCode = null;
@@ -237,12 +237,17 @@ async function _enterViewer(code, sessionId) {
     startAutoScroll();
 }
 
-function exitViewer(silent = false) {
+// Exit and forget the event `code`. Another window of this browser can show a
+// different event and save its code. Then keep the saved code and session.
+function exitViewer(silent = false, code = currentCode) {
     if (!silent && !confirm('Exit viewer?')) return;
     _clearTimers();
-    AppStorage.clearEventCode('viewer');
-    AppStorage.clearViewerSession();
-    AppStorage.clearViewerEpoch();
+    const saved = AppStorage.getEventCode('viewer');
+    if (!code || !saved || saved === code) {
+        AppStorage.clearEventCode('viewer');
+        AppStorage.clearViewerSession();
+    }
+    if (code) AppStorage.clearViewerEpoch(code);
     currentCode = null;
     _pendingCode = null;
     _entryEpoch = null;
@@ -265,7 +270,7 @@ async function _loadAndRender() {
             api.getEvent(code),
             api.getDistances(code),
         ]);
-        if (currentCode !== code || !_applyEvent(eventObj)) return;
+        if (currentCode !== code || !_applyEvent(eventObj, code)) return;
 
         if (eventObj.status === 'created') {
             // Pre-competition: show participant roster by lane + shift
