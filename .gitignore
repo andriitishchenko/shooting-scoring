@@ -78,3 +78,6 @@ backend-node/data/
 
 # Documentation: local only, not in git (see AGENTS.md)
 /DOCS/
+
+# Agent settings (local)
+.claude/
