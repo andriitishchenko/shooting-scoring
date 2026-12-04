@@ -276,6 +276,7 @@ test("the pages of the application use only what the policy allows", () => {
     const html = fs.readFileSync(path.join(frontend, name), "utf8");
     assert.equal(/<script(?![^>]*\ssrc=)/i.test(html), false, `${name} has an inline script`);
     assert.equal(/\son[a-z]+\s*=\s*["']/i.test(html), false, `${name} has an inline handler`);
-    assert.equal(/(?:src|href)="https?:/i.test(html), false, `${name} loads an outside resource`);
+    // A link (`<a href>`) to an other site is a navigation. It does not load a resource.
+    assert.equal(/\ssrc="https?:|<(?!a\s)[a-z]+\s[^>]*href="https?:/i.test(html), false, `${name} loads an outside resource`);
   }
 });

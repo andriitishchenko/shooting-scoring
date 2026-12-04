@@ -26,7 +26,7 @@ function sampleFiles(extensions) {
 test("the home page links to the separate Scoring application", build, async (t) => {
   const { base } = await startApp(t);
   const home = await (await fetch(base)).text();
-  assert.match(home, /<a[^>]+href="scoring\/"[^>]*>\s*Scoring\s*</);
+  assert.match(home, /<a[^>]+href="https:\/\/sf\.dmn\.quest"[^>]*>\s*Scoring\s*</);
   assert.equal((await fetch(`${base}/client.html`)).status, 200);
   const response = await fetch(`${base}/scoring/`);
   assert.equal(response.status, 200);
