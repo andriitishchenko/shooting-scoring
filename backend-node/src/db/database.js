@@ -80,8 +80,9 @@ export class Database {
     if (this.depth > 0) this.hooks.push(hook);
     else hook();
   }
-  notify(message) {
-    this.afterCommit(() => this.publish(this.code, message));
+  // `audience` limits who gets the message. See `publish` in `ws/hub.js`.
+  notify(message, audience = null) {
+    this.afterCommit(() => this.publish(this.code, message, audience));
   }
   revokeSessions(tokenHashes) {
     if (tokenHashes.length) this.afterCommit(() => this.revoke(this.code, tokenHashes));

@@ -142,6 +142,13 @@ export function createSessions({ hasher, throttle, sessionDays, now = Date.now }
     });
   }
 
+  // End the session of the request (the "Exit" button). A token that is not
+  // known changes nothing. The socket of the session closes after the commit.
+  function logout(db, auth) {
+    if (auth) db.tx(() => revoke(db, "token_hash = ?", auth.tokenHash));
+    return { ok: true };
+  }
+
   // The lanes and their passwords, for the host.
   function listLanes(db) {
     const rows = db.all("SELECT lane, password FROM lanes ORDER BY lane");
@@ -195,5 +202,5 @@ export function createSessions({ hasher, throttle, sessionDays, now = Date.now }
     return issue(db, "lane", lane);
   }
 
-  return { authenticate, requireRole, requireReader, login, loginLane, listLanes, resetLane, recreateLane, endViewers, revoke };
+  return { authenticate, requireRole, requireReader, login, loginLane, logout, listLanes, resetLane, recreateLane, endViewers, revoke };
 }

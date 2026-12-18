@@ -250,6 +250,8 @@ export function buildRoutes({ pool, hasher, sessions, resets, creations, config,
     emptyBody: {},
     handler: ({ db, body, address }) => sessions.login(db, "viewer", body, address),
   });
+  // End the session of the request. The pages call it when the user exits.
+  add("DELETE", "/api/sessions/:code/current", { auth: "optional", handler: ({ db, auth }) => sessions.logout(db, auth) });
   // End the sessions of all viewer screens of the event.
   add("DELETE", "/api/sessions/:code/viewers", host({ handler: ({ db }) => sessions.endViewers(db) }));
   add("POST", "/api/sessions/:code/lane/:lane_number", {

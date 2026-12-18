@@ -280,3 +280,25 @@ test("the pages of the application use only what the policy allows", () => {
     assert.equal(/\ssrc="https?:|<(?!a\s)[a-z]+\s[^>]*href="https?:/i.test(html), false, `${name} loads an outside resource`);
   }
 });
+
+test("the server does not serve hidden files or the browser script tests", async (t) => {
+  const frontendDir = fs.mkdtempSync(path.join(os.tmpdir(), "frontend-"));
+  t.after(() => fs.rmSync(frontendDir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(frontendDir, "index.html"), "ok");
+  fs.writeFileSync(path.join(frontendDir, ".DS_Store"), "hidden");
+  fs.writeFileSync(path.join(frontendDir, ".env"), "hidden");
+  fs.mkdirSync(path.join(frontendDir, ".git"));
+  fs.writeFileSync(path.join(frontendDir, ".git", "config"), "hidden");
+  fs.mkdirSync(path.join(frontendDir, "tests"));
+  fs.writeFileSync(path.join(frontendDir, "tests", "stack.js"), "hidden");
+  fs.mkdirSync(path.join(frontendDir, "js"));
+  fs.writeFileSync(path.join(frontendDir, "js", "tests.js"), "ok");
+  const { base } = await startApp(t, { frontendDir, staticRecheckMs: 0 });
+  for (const target of ["/.DS_Store", "/.env", "/.git/config", "/%2Eenv", "/tests/stack.js", "/tests/", "/js/../tests/stack.js"]) {
+    const response = await fetch(base + target);
+    assert.equal(response.status, 404, target);
+    assert.doesNotMatch(await response.text(), /hidden/, target);
+  }
+  assert.equal((await fetch(`${base}/`)).status, 200);
+  assert.equal((await fetch(`${base}/js/tests.js`)).status, 200);
+});

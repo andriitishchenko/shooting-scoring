@@ -1105,6 +1105,8 @@ async function exportCSV() {
 // ============================================================
 function exitHost() {
     if (!confirm('Exit admin panel and clear session?')) return;
+    // End the session on the server too. A failure (for example offline) does not stop the exit.
+    api.logout(currentCode, AppStorage.getHostSession()).catch(() => {});
     AppStorage.clearEventCode('host');
     AppStorage.clearHostSession();
     AppStorage.clearHostPassword();

@@ -181,6 +181,33 @@ test("the server limits the number of sockets", async (t) => {
   fourth.terminate();
 });
 
+test("one address cannot take all sockets of the server", async (t) => {
+  const { base, event, lane } = await runningEvent(t, { maxSocketsPerAddress: 2 });
+  // A lane session is open to any person, so it is enough for the attack.
+  const first = await connectSocket(base, event.code, lane.session_id);
+  const second = await connectSocket(base, event.code); // Not authenticated: it counts too.
+  t.after(() => [first, second].forEach((s) => s.terminate()));
+  const third = new WebSocket(`${base.replace("http:", "ws:")}/ws/${event.code}`);
+  third.on("error", () => {});
+  t.after(() => third.terminate());
+  const status = await Promise.race([
+    once(third, "unexpected-response").then(([, response]) => response.statusCode),
+    once(third, "open").then(() => 101),
+  ]);
+  assert.equal(status, 429);
+  first.close();
+  await first.closed;
+  const fourth = await waitFor(async () => {
+    try {
+      return await connectSocket(base, event.code, event.host);
+    } catch {
+      return null;
+    }
+  }, "a free place after a close");
+  assert.equal(fourth.messages[0].role, "host");
+  fourth.terminate();
+});
+
 test("a socket that reads too slowly is dropped and does not fill the memory", async (t) => {
   const { app, base, event } = await runningEvent(t);
   const socket = await connectSocket(base, event.code, event.host);
@@ -265,4 +292,29 @@ test("the count of ended viewer sessions does not include expired sessions", asy
   assert.ok(first);
   const answer = await request("DELETE", `/api/sessions/${event.code}/viewers`, undefined, event.host);
   assert.equal(answer.data.ended, 1);
+});
+
+test("a lane socket gets the result updates of its own lane only", async (t) => {
+  const { base, request, createEvent } = await startApp(t);
+  const event = await createEvent("LANES1", 6);
+  const add = (name, lane_number) =>
+    request("POST", `/api/participants/${event.code}`, { name, lane_number, shift: "A" }, event.host);
+  const own = (await add("Own", 1)).data.id;
+  const other = (await add("Other", 2)).data.id;
+  const lane1 = (await request("POST", `/api/sessions/${event.code}/lane/1`, {})).data.session_id;
+  await request("PATCH", `/api/events/${event.code}`, { status: "started" }, event.host);
+  const [distance] = (await request("GET", `/api/distances/${event.code}`)).data;
+  await request("PATCH", `/api/distances/${event.code}/${distance.id}`, { status: "active" }, event.host);
+  const host = await connectSocket(base, event.code, event.host);
+  const lane = await connectSocket(base, event.code, lane1);
+  t.after(() => [host, lane].forEach((s) => s.terminate()));
+  const put = (id, score) =>
+    request("PUT", `/api/results/${event.code}/participant/${id}/distance/${distance.id}`, { shots: [{ shot_number: 1, score }] }, event.host);
+  await put(other, 7);
+  await put(own, 9);
+  const updates = (socket) => messagesOf(socket).filter((m) => m.type === "result_update");
+  await waitFor(() => updates(host).length === 2 && updates(lane).length >= 1, "result updates");
+  await wait(50);
+  assert.deepEqual(updates(host).map((m) => m.participant_id), [other, own]);
+  assert.deepEqual(updates(lane), [{ type: "result_update", participant_id: own, total_score: 9 }]);
 });

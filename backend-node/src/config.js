@@ -71,6 +71,7 @@ export function loadConfig(overrides = {}, env = process.env) {
     sessionDays: integer(source, "SESSION_DAYS", 14, 1, 365),
     passwordCost: integer(source, "PASSWORD_COST", 15, 10, 20),
     maxSockets: integer(source, "MAX_SOCKETS", 5000, 1),
+    maxSocketsPerAddress: integer(source, "MAX_SOCKETS_PER_ADDRESS", 200, 1),
     openDatabases: integer(source, "OPEN_DATABASES", 32, 1),
     databaseIdleMs: 60_000,
     heartbeatMs: 30_000,

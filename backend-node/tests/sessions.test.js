@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
-import { startApp, connectSocket } from "./helpers.js";
+import { startApp, connectSocket, runningEvent } from "./helpers.js";
 
 const login = (request, code, role, body = {}) => request("POST", `/api/sessions/${code}/${role}`, body);
 
@@ -372,4 +372,20 @@ test("sessions and data stay after a restart", async (t) => {
   assert.equal((await second.request("GET", `/api/participants/${code}`)).data[0].name, "Kept");
   assert.equal((await login(second.request, code, "host", { session_id: host })).status, 200);
   assert.equal((await login(second.request, code, "lane/1", { session_id: lane.session_id })).data.status, "ok");
+});
+
+test("a logout ends only the session of the request and closes its socket", async (t) => {
+  const { base, request, event, lane } = await runningEvent(t);
+  const second = (await request("POST", `/api/sessions/${event.code}/host`, { password: event.password })).data.session_id;
+  const socket = await connectSocket(base, event.code, second);
+  t.after(() => socket.terminate());
+  assert.deepEqual((await request("DELETE", `/api/sessions/${event.code}/current`, undefined, second)).data, { ok: true });
+  assert.equal(await socket.closed, 4001);
+  assert.equal((await request("GET", `/api/properties/${event.code}`, undefined, second)).status, 401);
+  // The other sessions stay.
+  assert.equal((await request("GET", `/api/properties/${event.code}`, undefined, event.host)).status, 200);
+  assert.equal((await request("GET", `/api/results/${event.code}/state/1`, undefined, lane.session_id)).status, 200);
+  // A request without a known session changes nothing.
+  assert.equal((await request("DELETE", `/api/sessions/${event.code}/current`)).status, 200);
+  assert.equal((await request("DELETE", `/api/sessions/${event.code}/current`, undefined, "unknown-session-value-1")).status, 200);
 });

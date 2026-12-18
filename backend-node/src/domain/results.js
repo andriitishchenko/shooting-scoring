@@ -29,7 +29,9 @@ function broadcast(db, participantId) {
     "SELECT COALESCE(SUM(score), 0) AS total FROM results WHERE participant_id = ?",
     participantId,
   );
-  db.notify({ type: "result_update", participant_id: participantId, total_score: total });
+  // Only the lane of the participant gets the message. The host and the viewers get all.
+  const lane = db.get("SELECT lane FROM participants WHERE id = ?", participantId)?.lane ?? null;
+  db.notify({ type: "result_update", participant_id: participantId, total_score: total }, { lane });
 }
 
 // Write the shots of one participant on one distance. With `replace`, the shots

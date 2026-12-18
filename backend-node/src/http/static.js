@@ -25,8 +25,14 @@ const TYPES = {
 const COMPRESSIBLE = /^(text\/|application\/json|image\/svg)/;
 const MAX_CACHED = 2 * 1024 * 1024;
 
-// Serve files from folders. A mount has a URL prefix, a folder, and an optional
-// set of allowed file names. The server keeps the small files in memory and
+// A hidden file (a name that starts with ".", for example ".DS_Store" or ".env")
+// or a file in a folder of `mount.exclude` (for example "/tests/") is not served.
+const hidden = (inside, mount) =>
+  inside.split("/").some((part) => part.startsWith(".")) ||
+  (mount.exclude ?? []).some((folder) => (inside + "/").toLowerCase().startsWith(folder));
+
+// Serve files from folders. A mount has a URL prefix, a folder, an optional
+// list of folders that are not served (`exclude`), and an optional set of allowed file names. The server keeps the small files in memory and
 // checks the file again at most once in `recheckMs`, so a changed file is read
 // again. A request for a file that was checked a short time ago uses no system call.
 export function createStatic(mounts, { recheckMs = 1000 } = {}) {
@@ -58,6 +64,9 @@ export function createStatic(mounts, { recheckMs = 1000 } = {}) {
         const real = fs.realpathSync(file);
         const root = rootOf(mount.dir);
         if (real !== root && !real.startsWith(root + path.sep)) return null;
+        // Check the real path: on a file system that ignores case, "/TESTS/" is "/tests/".
+        const inside = "/" + path.relative(root, real).split(path.sep).join("/");
+        if (hidden(inside, mount)) return null;
         if (mount.files && !mount.files.has(path.basename(real))) return null;
         const stat = fs.statSync(real);
         return stat.isFile() ? { file: real, stat } : null;

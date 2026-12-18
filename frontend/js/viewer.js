@@ -244,6 +244,9 @@ function exitViewer(silent = false, code = currentCode) {
     _clearTimers();
     const saved = AppStorage.getEventCode('viewer');
     if (!code || !saved || saved === code) {
+        // The user exits: end the session on the server too. A failure does not stop
+        // the exit. A silent exit comes after the event or the session ended.
+        if (!silent) api.logout(code || saved, AppStorage.getViewerSession()).catch(() => {});
         AppStorage.clearEventCode('viewer');
         AppStorage.clearViewerSession();
     }

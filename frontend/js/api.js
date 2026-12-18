@@ -249,6 +249,18 @@ class APIClient {
         });
     }
 
+    // End one session on the server (the "Exit" button). Without it, the token
+    // stays valid on the server for the full session time.
+    async logout(code, sessionId) {
+        if (!code || !sessionId) return null;
+        // `keepalive`: the request continues when the page goes to another URL.
+        return this.request(`/sessions/${encodeURIComponent(code)}/current`, {
+            method: 'DELETE',
+            keepalive: true,
+            headers: this._sessionHeader(sessionId)
+        });
+    }
+
     // End the sessions of all viewer screens of the event.
     async endViewerSessions(code) {
         const sid = AppStorage.getHostSession();

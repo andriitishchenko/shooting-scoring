@@ -28,13 +28,16 @@ export function createHub({ log }) {
       room.delete(client);
       if (!room.size) rooms.delete(code);
     },
-    // Send a message to all the clients of an event.
-    publish(code, message) {
+    // Send a message to the clients of an event. With `audience.lane`, a lane
+    // session gets the message only for its own lane. Any person can open a lane,
+    // so a lane must not see the data of the other lanes (see `requireReader`).
+    publish(code, message, audience = null) {
       const room = rooms.get(code);
       if (!room) return;
       const payload = JSON.stringify(message);
-      for (const { socket } of room) {
+      for (const { socket, role, lane } of room) {
         if (socket.readyState !== WebSocket.OPEN) continue;
+        if (audience?.lane !== undefined && role === "lane" && lane !== audience.lane) continue;
         // A slow client must not make the server keep a large queue.
         if (socket.bufferedAmount > MAX_BUFFERED) socket.terminate();
         else socket.send(payload, (error) => error && log.debug("Could not send a message", error));
@@ -56,8 +59,12 @@ export function createHub({ log }) {
 
 // Accept WebSocket connections at `/ws/<code>`. The first message from the client
 // must be `{ type: "authenticate", session_id }`. The server does not read other messages.
-export function attachWebSockets(server, { hub, pool, sessions, config, log }) {
+// `addressOf(request)` gives the client address. One address can open at most
+// `config.maxSocketsPerAddress` sockets. Any person can get a lane session, so
+// without this limit one address could take all `config.maxSockets` places.
+export function attachWebSockets(server, { hub, pool, sessions, config, log, addressOf = (request) => request.socket.remoteAddress }) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false });
+  const perAddress = new Map(); // address -> number of open sockets
 
   const heartbeat = setInterval(() => {
     for (const socket of wss.clients) {
@@ -88,6 +95,19 @@ export function attachWebSockets(server, { hub, pool, sessions, config, log }) {
       socket.end("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n");
       return;
     }
+    const address = String(addressOf(request) ?? "unknown");
+    const count = perAddress.get(address) ?? 0;
+    if (count >= config.maxSocketsPerAddress) {
+      socket.end("HTTP/1.1 429 Too Many Requests\r\nRetry-After: 30\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
+    // The count includes the handshake. The TCP socket closes in all cases, also after a failed handshake.
+    perAddress.set(address, count + 1);
+    socket.once("close", () => {
+      const left = (perAddress.get(address) ?? 1) - 1;
+      if (left > 0) perAddress.set(address, left);
+      else perAddress.delete(address);
+    });
     wss.handleUpgrade(request, socket, head, (ws) => wss.emit("connection", ws, code));
   });
 
@@ -110,7 +130,7 @@ export function attachWebSockets(server, { hub, pool, sessions, config, log }) {
         const auth = sessions.authenticate(pool.get(code), data.session_id);
         if (!auth) return socket.close(1008);
         if (socket.readyState !== WebSocket.OPEN) return;
-        client = { socket, tokenHash: auth.tokenHash };
+        client = { socket, tokenHash: auth.tokenHash, role: auth.role, lane: auth.lane };
         hub.join(code, client);
         socket.send(JSON.stringify({ type: "authenticated", role: auth.role }));
       } catch (error) {

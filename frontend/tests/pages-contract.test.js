@@ -103,6 +103,7 @@ test('every API method works against the Node server', async t => {
     assert.equal((await api(`deleteParticipantResults('${code}', ${added.id})`)).message, 'Results deleted');
     assert.equal((await api(`resetLaneSession('${code}', 1)`)).message, 'Session for lane 1 reset');
     assert.deepEqual(await api(`endViewerSessions('${code}')`), { message: 'Viewer sessions ended', ended: 1, viewer_epoch: 1 });
+    assert.deepEqual(await api(`logout('${code}', '${lane.session_id}')`), { ok: true });
 
     const methods = b.run(`Object.getOwnPropertyNames(APIClient.prototype).filter(name => name !== 'constructor' && name !== 'request' && !name.startsWith('_')).sort()`);
     assert.deepEqual([...b.run('__called')].sort(), plain(methods));
@@ -312,4 +313,31 @@ test('the host page shows the password that a lane received', async t => {
     const lane = (await s.call('POST', '/api/sessions/CNTR01/lane/1', {})).data;
     await b.run('loadParticipants()');
     await waitFor(() => new RegExp(`class="lane-password"[^>]*>${lane.password}<`).test(b.get('participants-container').innerHTML), 'lane password shown');
+});
+
+test('the exit buttons end the host and viewer sessions on the server', async t => {
+    const s = await stack(t);
+    // A second host session, so that the stack keeps its own session.
+    const hostSession = (await s.call('POST', '/api/sessions/CNTR01/host', { password: s.hostPassword })).data.session_id;
+    const host = s.makeHost();
+    host.context.location = { href: 'http://scores.test/host.html' };
+    host.storage.saveHostSession(hostSession);
+    host.run(`currentCode = 'CNTR01'`);
+    assert.equal((await s.call('GET', '/api/properties/CNTR01', undefined, hostSession)).status, 200);
+    host.run('exitHost()');
+    assert.equal(host.storage.getHostSession(), null);
+    await waitFor(async () => (await s.call('GET', '/api/properties/CNTR01', undefined, hostSession)).status === 401, 'host session ends on the server');
+
+    await s.call('PATCH', '/api/properties/CNTR01', { viewer_password: 'viewer-password-1' }, s.host);
+    const viewer = s.makeViewer();
+    viewer.get('code-input').value = 'CNTR01';
+    await viewer.run('viewerEnter()');
+    viewer.get('viewer-pw-input').value = 'viewer-password-1';
+    await viewer.run('submitViewerPassword()');
+    const viewerSession = viewer.storage.getViewerSession();
+    assert.ok(viewerSession);
+    assert.equal((await s.call('GET', '/api/results/CNTR01/leaderboard', undefined, viewerSession)).status, 200);
+    viewer.run('exitViewer()');
+    await waitFor(async () => (await s.call('GET', '/api/results/CNTR01/leaderboard', undefined, viewerSession)).status === 401, 'viewer session ends on the server');
+    await wait(10);
 });

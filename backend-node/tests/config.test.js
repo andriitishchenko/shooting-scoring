@@ -29,14 +29,15 @@ test("the settings come from the environment", () => {
     PORT: "9000", HOST: "127.0.0.1", DATA_DIR: "/tmp/shooting-data", ALLOWED_ORIGINS: '["https://a.example"]',
     TRUSTED_PROXIES: '["10.0.0.1"]', MAX_BODY_BYTES: "4096", LOGIN_FAILURE_LIMIT: "5", EVENT_CREATE_LIMIT: "0",
     SESSION_DAYS: "3", PASSWORD_COST: "12", LOG_LEVEL: "debug", MAX_SOCKETS: "7", OPEN_DATABASES: "4",
+    MAX_SOCKETS_PER_ADDRESS: "3",
   });
   assert.deepEqual(
     [config.port, config.host, config.dataDir, config.origins, config.trustedProxies, config.maxBodyBytes],
     [9000, "127.0.0.1", "/tmp/shooting-data", ["https://a.example"], ["10.0.0.1"], 4096],
   );
   assert.deepEqual(
-    [config.loginFailureLimit, config.eventCreateLimit, config.sessionDays, config.passwordCost, config.logLevel, config.maxSockets, config.openDatabases],
-    [5, 0, 3, 12, "debug", 7, 4],
+    [config.loginFailureLimit, config.eventCreateLimit, config.sessionDays, config.passwordCost, config.logLevel, config.maxSockets, config.openDatabases, config.maxSocketsPerAddress],
+    [5, 0, 3, 12, "debug", 7, 4, 3],
   );
 });
 

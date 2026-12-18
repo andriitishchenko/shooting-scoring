@@ -60,7 +60,8 @@ export function createApp(overrides = {}) {
   const creations = createRateLimiter({ max: config.eventCreateLimit });
   const router = buildRoutes({ pool, hasher, sessions, resets, creations, config, version });
   const serveStatic = createStatic([
-    { prefix: "/", dir: config.frontendDir },
+    // The browser script tests are not part of the site.
+    { prefix: "/", dir: config.frontendDir, exclude: ["/tests/"] },
     { prefix: "/vendor/", dir: qrScriptFolder(), files: new Set(["qrcode.js"]) },
   ], { recheckMs: config.staticRecheckMs });
 
@@ -177,7 +178,7 @@ export function createApp(overrides = {}) {
   });
   server.requestTimeout = 60_000;
   server.keepAliveTimeout = 75_000;
-  const closeSockets = attachWebSockets(server, { hub, pool, sessions, config, log });
+  const closeSockets = attachWebSockets(server, { hub, pool, sessions, config, log, addressOf: requestAddress });
 
   let lock = null;
   return {
