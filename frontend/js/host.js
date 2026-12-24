@@ -139,7 +139,8 @@ function _connectWS() {
     // Another admin device can start the event or a distance.
     wsClient.on('event_status', () => _scheduleReload(false, true));
     wsClient.on('distance_update', () => _scheduleReload(false, true));
-    wsClient.on('authenticated', () => loadEventData());
+    // The host can miss messages while the socket is closed. Load the results too.
+    wsClient.on('authenticated', () => _scheduleReload(true, true));
     wsClient.on('session_rejected', _sessionEnded);
     // A lane asks for a reset, or a lane password changes.
     wsClient.on('lane_reset_requested', () => _scheduleReload(false));
@@ -1248,7 +1249,7 @@ registerActions({
     removeParticipant: id => removeParticipant(id),
     resetLaneSession: lane => resetLaneSession(lane),
     copyLanePassword: (password, element) => copyLanePassword(password, element),
-    approveLaneReset: lane => approveLaneReset(lane),
+    approveLaneReset: (lane, checkCode) => approveLaneReset(lane, checkCode),
     denyLaneReset: lane => denyLaneReset(lane),
     showParticipantsTab: () => switchTab('participants'),
 });

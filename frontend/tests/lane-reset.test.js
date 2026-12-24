@@ -88,6 +88,21 @@ test('approving asks first, then calls the API and reloads the lanes', async () 
     assert.match(b.alerts.at(-1), /Lane 3/);
 });
 
+test('the Approve button gives its check code to the question and to the API', async () => {
+    const { b, calls } = hostContext();
+    const questions = [];
+    b.context.confirm = question => { questions.push(question); return true; };
+    await b.run('loadParticipants()');
+    const html = b.get('participants-container').innerHTML;
+    const args = /data-click="approveLaneReset" data-args="([^"]*)"/.exec(html)[1].replaceAll('&quot;', '"');
+    const button = { dataset: { click: 'approveLaneReset', args } };
+    button.closest = selector => (selector === '[data-click]' ? button : null);
+    for (const listener of b.document.listeners.click) listener({ target: button });
+    await tick();
+    assert.match(questions[0], /code 0472/);
+    assert.deepEqual(calls, [['approve', 'HOST01', 3, '0472']]);
+});
+
 test('a refused question does not approve', async () => {
     const { b, calls } = hostContext();
     b.context.confirm = () => false;

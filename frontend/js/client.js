@@ -486,7 +486,9 @@ function _reconcile() {
         if (screen !== 'score-screen' || !participantId) return;
         const activeDistance = distances.find(distance => distance.status === 'active');
         if (eventData?.status !== 'started' || !activeDistance) {
-            await _autoSave();
+            // Do not send saved scores again. The server refuses them after the event
+            // finishes, and the page then shows them as scores that were not sent.
+            if (AppStorage.getPendingResult(context.code, participantId, distanceId)) await _autoSave();
             if (eventData?.status === 'finished') {
                 for (const pending of AppStorage.getPendingResults(context.code, context.lane)) _archiveFinishedPending(pending);
             }
@@ -652,10 +654,15 @@ async function _syncPendingResults() {
         if (eventData?.status === 'finished') { _archiveFinishedPending(pending); continue; }
         if (eventData?.status !== 'started') continue;
         try {
-            await _queueResultReplacement(
+            const result = await _queueResultReplacement(
                 code, pending.participant_id, pending.distance_id, lane, sessionId,
                 pending.shots, true
             );
+            const status = document.getElementById('save-status');
+            if (result.cleared && status && currentCode === code
+                && currentParticipant?.id === pending.participant_id && currentDistanceId === pending.distance_id) {
+                status.textContent = 'Saved';
+            }
         } catch (err) {
             _reportError('Unsent scores remain on this device. Could not sync them.', err);
         }

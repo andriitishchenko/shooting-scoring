@@ -350,6 +350,16 @@ test('the host page returns to the login screen when the socket rejects its sess
     assert.match(b.alerts[0], /session ended/);
 });
 
+test('the host page loads the open results table again after a reconnect', async () => {
+    const { b, calls, timers } = hostContext();
+    const socket = hostSocket(b);
+    b.get('tab-results').classList.add('active');
+    socket.handlers.authenticated({ type: 'authenticated' });
+    await timers.fire();
+    assert.equal(calls.leaderboard, 1);
+    assert.equal(calls.participants >= 1, true);
+});
+
 test('the viewer follows live updates from the socket and keeps polling as a backup', async () => {
     const { b, calls, sockets, timers } = viewerContext();
     await b.run(`_enterViewer('ABC123', 'viewer-token')`);

@@ -96,6 +96,7 @@ test('scores typed while the server is unreachable are sent after the connection
     await b.run('_reconcile()');
     assert.deepEqual((await s.state()).shots.map(shot => shot.score), [9, 8]);
     assert.equal(b.run("AppStorage.getPendingResults('CNTR01', 1).length"), 0);
+    assert.equal(b.get('save-status').textContent, 'Saved');
 });
 
 test('saving a shot does not reload the whole lane', async t => {
@@ -151,6 +152,22 @@ test('scores typed offline are archived for download when the event finished mea
     assert.equal(recovered[0].shots[0].score, 9);
     assert.equal(b.get('recovery-download').classList.contains('hidden'), false);
 });
+
+for (const [name, scores] of [['saved scores', [9, 8]], ['no scores', []]]) {
+    test(`a finished event does not archive ${name} of the open score screen`, async t => {
+        const s = await stack(t);
+        const b = s.makeClient();
+        await openScoring(s, b);
+        for (const score of scores) b.run(`inputScore(${score})`);
+        if (scores.length) await waitFor(() => b.get('save-status').textContent === 'Saved', 'scores saved');
+        await s.call('PATCH', `/api/events/${CODE}`, { status: 'finished' }, s.host);
+        await waitFor(() => b.visible() === 'participants-screen', 'score screen closed');
+        assert.equal((await s.state()).total_score, scores.length ? 17 : null);
+        assert.equal(b.run('AppStorage.getRecoveryResults().length'), 0);
+        assert.equal(b.run("AppStorage.getPendingResults('CNTR01', 1).length"), 0);
+        assert.doesNotMatch(b.get('client-notice').textContent, /before some scores were sent/);
+    });
+}
 
 test('a lane reset by the host sends the client back to lane selection', async t => {
     const s = await stack(t);

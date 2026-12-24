@@ -56,12 +56,13 @@ test('reconnect refresh saves and opens a newly active distance', async () => {
     assert.equal(b.visible(), 'score-screen');
 });
 
-test('simultaneous finish events save once and show one alert', async () => {
+test('simultaneous finish events do not send saved scores again and show one alert', async () => {
     const b = clientContext();
     b.data.event.status = 'finished';
     b.data.distances[0].status = 'finished';
     await Promise.all([b.run('handleEventStatus()'), b.run('handleDistanceUpdate()'), b.run('_reconcile()')]);
-    assert.equal(b.data.saves.length, 1);
+    assert.equal(b.data.saves.length, 0);
+    assert.equal(b.storage.getRecoveryResults().length, 0);
     assert.equal(b.alerts.length, 1);
     assert.equal(b.visible(), 'participants-screen');
 });
@@ -448,6 +449,7 @@ test('scores that cannot be sent when the event finishes are archived from the s
     const b = clientContext();
     b.data.event.status = 'finished';
     b.context.api.replaceDistanceResults = async () => { const error = new Error('The event has finished'); error.status = 403; throw error; };
+    b.storage.savePendingResults('EVENT1', 4, 7, 1, 'lane-token', [{ shot_number: 1, score: 9, is_x: false }]);
     await b.run('_reconcile()');
     assert.equal(b.visible(), 'participants-screen');
     assert.equal(b.storage.getPendingResults('EVENT1', 1).length, 0);
