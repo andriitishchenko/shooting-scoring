@@ -1,7 +1,7 @@
 // Contract tests: every API method, and the host and viewer pages, against the real Node server.
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { wait, waitFor, stack } = require('./stack');
+const { CODE, wait, waitFor, stack } = require('./stack');
 
 const plain = value => JSON.parse(JSON.stringify(value));
 const unwrap = async promise => plain(await promise);
@@ -340,4 +340,42 @@ test('the exit buttons end the host and viewer sessions on the server', async t 
     viewer.run('exitViewer()');
     await waitFor(async () => (await s.call('GET', '/api/results/CNTR01/leaderboard', undefined, viewerSession)).status === 401, 'viewer session ends on the server');
     await wait(10);
+});
+
+// Open the page of the host for the event of the stack.
+async function openHost(s) {
+    const b = s.makeHost();
+    b.get('code-input').value = CODE;
+    b.get('password-input').value = s.hostPassword;
+    await b.run('hostEnter()');
+    await waitFor(() => b.run('currentDistances.length'), 'host page loaded');
+    return b;
+}
+
+test('a host correction of one shot keeps the shots that the lane saved meanwhile', async t => {
+    const s = await stack(t);
+    const lane = (await s.call('POST', `/api/sessions/${CODE}/lane/1`, {})).data.session_id;
+    await s.start();
+    const save = scores => s.call('PUT', `/api/results/${CODE}/participant/${s.participant}/distance/${s.distance}`,
+        { shots: scores.map((score, index) => ({ shot_number: index + 1, score, is_x: false })) }, lane);
+    await save([9, 8, 7]);
+    const b = await openHost(s);
+    await b.run(`openDetailModal(${s.participant}, ${s.distance}, 'Archer')`);
+    await save([9, 8, 7, 6, 5, 4]);
+    b.context.window.prompt = () => '10';
+    await b.run('editDetailShot(1)');
+    assert.deepEqual((await s.state()).shots.map(shot => shot.score), [10, 8, 7, 6, 5, 4]);
+});
+
+test('the host page shows a distance that another admin device adds, renames, or deletes', async t => {
+    const s = await stack(t);
+    const b = await openHost(s);
+    await waitFor(() => b.run('wsClient.authenticated'), 'socket authenticated');
+    const list = () => b.get('distances-list').innerHTML;
+    const { id } = (await s.call('POST', `/api/distances/${CODE}`, { title: 'Second' }, s.host)).data;
+    await waitFor(() => /Second/.test(list()), 'the new distance shows');
+    await s.call('PATCH', `/api/distances/${CODE}/${id}`, { title: 'Renamed' }, s.host);
+    await waitFor(() => /Renamed/.test(list()), 'the new title shows');
+    await s.call('DELETE', `/api/distances/${CODE}/${id}`, undefined, s.host);
+    await waitFor(() => !/Renamed/.test(list()), 'the deleted distance goes away');
 });

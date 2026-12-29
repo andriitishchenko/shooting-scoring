@@ -135,7 +135,8 @@ function _connectWS() {
     wsClient = new WSClient(currentCode, AppStorage.getHostSession());
     wsClient.connect();
     wsClient.on('result_update', () => _scheduleReload(true));
-    wsClient.on('refresh', () => _scheduleReload(false));
+    // Another admin device can add, change, or delete a distance.
+    wsClient.on('refresh', () => _scheduleReload(false, true));
     // Another admin device can start the event or a distance.
     wsClient.on('event_status', () => _scheduleReload(false, true));
     wsClient.on('distance_update', () => _scheduleReload(false, true));
@@ -204,13 +205,8 @@ async function loadEventData() {
         addBtn.disabled = event.status !== 'created';
         addBtn.title = event.status !== 'created' ? 'Cannot add participants after competition started' : '';
 
-        if (event.status === 'started') {
-            document.getElementById('start-btn').classList.add('hidden');
-            document.getElementById('finish-btn').classList.remove('hidden');
-        } else if (event.status === 'finished') {
-            document.getElementById('start-btn').classList.add('hidden');
-            document.getElementById('finish-btn').classList.add('hidden');
-        }
+        document.getElementById('start-btn').classList.toggle('hidden', event.status !== 'created');
+        document.getElementById('finish-btn').classList.toggle('hidden', event.status !== 'started');
 
         await loadDistances();
         await loadParticipants();
@@ -254,12 +250,33 @@ async function finishEvent() {
 // ============================================================
 // DISTANCES
 // ============================================================
+let _distancesRequest = 0;
 async function loadDistances() {
-    currentDistances = await api.getDistances(currentCode);
+    const request = ++_distancesRequest;
+    const distances = await api.getDistances(currentCode);
+    if (request !== _distancesRequest) return;
+    currentDistances = distances;
     renderDistances();
 }
 
+// A reload can come while the user types a title. Keep the text, the cursor, and the focus.
 function renderDistances() {
+    const active = document.activeElement;
+    const typing = active?.classList?.contains('dist-title-input') ? {
+        id: active.dataset.distId, changed: active.value !== active.defaultValue,
+        value: active.value, start: active.selectionStart, end: active.selectionEnd,
+    } : null;
+    // Some browsers send a blur event when they remove the field. That event must not save an incomplete title.
+    if (typing) active.removeAttribute('data-blur');
+    _drawDistances();
+    const input = typing && document.querySelector(`.dist-title-input[data-dist-id="${typing.id}"]`);
+    if (!input) return;
+    if (typing.changed) input.value = typing.value;
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(typing.start, typing.end);
+}
+
+function _drawDistances() {
     const list = document.getElementById('distances-list');
     const evStatus = currentEventData ? currentEventData.status : 'created';
     const addBtn = document.getElementById('add-distance-btn');
@@ -301,7 +318,7 @@ function renderDistances() {
             <div class="dist-shots-cell">
                 ${canEdit
                     ? `<button class="btn-shots" data-click="changeShots" data-args="[${d.id},-1]">−</button>
-                       <span class="shots-val" id="shots-val-${d.id}">${d.shots_count}</span>
+                       <span class="shots-val" id="shots-val-${d.id}">${_shotRequests.get(d.id)?.value ?? d.shots_count}</span>
                        <button class="btn-shots" data-click="changeShots" data-args="[${d.id},1]">+</button>`
                     : `<span class="shots-val">${d.shots_count} shots</span>`}
             </div>
@@ -355,16 +372,21 @@ async function changeShots(distId, delta) {
     if (newCount === entry.value) return;
     entry.value = newCount;
     _shotRequests.set(distId, entry);
-    const el = document.getElementById(`shots-val-${distId}`);
-    if (el) el.textContent = newCount;
+    // A reload can replace the list and the element while the request runs. Find them again each time.
+    const show = value => {
+        const el = document.getElementById(`shots-val-${distId}`);
+        if (el) el.textContent = value;
+    };
+    const saved = () => currentDistances.find(x => x.id === distId) ?? d;
+    show(newCount);
     const task = entry.queue.then(async () => {
         try {
             await api.updateDistance(currentCode, distId, { shots_count: newCount });
-            d.shots_count = newCount;
+            saved().shots_count = newCount;
         } catch (err) {
             alert(err.message);
-            entry.value = d.shots_count;
-            if (el) el.textContent = d.shots_count;
+            entry.value = saved().shots_count;
+            show(entry.value);
         }
     });
     entry.queue = task;
@@ -740,9 +762,9 @@ async function loadResults() {
 }
 
 function _includeUnscoredParticipants(grouped, participants) {
-    const results = Object.fromEntries(
-        Object.entries(grouped || {}).map(([key, entries]) => [key, [...entries]])
-    );
+    // The key has text from the participant. An object without a prototype accepts each key, also `__proto__`.
+    const results = Object.create(null);
+    for (const [key, entries] of Object.entries(grouped || {})) results[key] = [...entries];
     const scoredIds = new Set(Object.values(results).flat().map(entry => entry.id));
 
     for (const participant of participants) {
@@ -779,7 +801,7 @@ function _includeUnscoredParticipants(grouped, participants) {
 function filterResults() {
     const g = document.getElementById('filter-gender').value;
     const t = document.getElementById('filter-type').value;
-    const filtered = {};
+    const filtered = Object.create(null);
     for (const [key, entries] of Object.entries(allResults)) {
         const parts = key.split('_');
         if (g && !parts.includes(g)) continue;
@@ -900,9 +922,7 @@ async function openDetailModal(participantId, distanceId, participantName) {
             </div>`;
         }).join('');
 
-        detailContext.shots = detail.series.flatMap(s => s.shots
-            .filter(sh => sh.score !== null)
-            .map(sh => ({shot_number: sh.shot, score: sh.score, is_x: sh.is_x})));
+        detailContext.shots = _detailShots(detail);
         body.innerHTML = `<div class="detail-score-grid ${editable ? 'detail-score-grid-editable' : ''}">${seriesHTML}</div>`;
         if (editable) {
             body.querySelectorAll('[data-edit-shot]').forEach(button => {
@@ -920,6 +940,10 @@ async function openDetailModal(participantId, distanceId, participantName) {
     }
 }
 
+const _detailShots = detail => detail.series.flatMap(s => s.shots
+    .filter(sh => sh.score !== null)
+    .map(sh => ({shot_number: sh.shot, score: sh.score, is_x: sh.is_x})));
+
 function closeDetailModal() {
     document.getElementById('detail-modal').classList.add('hidden');
     _detailContext = null;
@@ -936,23 +960,32 @@ async function editDetailShot(shotNumber) {
         if (entered === null) return;
 
         const value = entered.trim().toUpperCase();
-        const shots = detailContext.shots.filter(shot => shot.shot_number !== shotNumber);
-        if (value) {
-            if (value !== 'X' && !/^(10|[0-9])$/.test(value)) {
-                alert('Enter a score from 0 to 10, X, or leave the field blank to clear this shot.');
-                return;
-            }
-            shots.push({shot_number: shotNumber, score: value === 'X' ? 10 : Number(value), is_x: value === 'X'});
-        } else if (!previous) {
+        if (value && value !== 'X' && !/^(10|[0-9])$/.test(value)) {
+            alert('Enter a score from 0 to 10, X, or leave the field blank to clear this shot.');
             return;
         }
-        // Each series is in order from the highest to the lowest, like on the lane page.
-        const ordered = sortSeries(shots, CONFIG.SERIES_SIZE, 'shot_number');
+        if (!value && !previous) return;
 
         const {participantId, distanceId} = detailContext;
         const code = detailContext.code ?? currentCode;
-        await api.replaceDistanceResults(code, participantId, distanceId, ordered, AppStorage.getHostSession());
         const participantName = detailContext.participantName ?? document.getElementById('detail-modal-title').textContent;
+        // The save replaces all the shots. The lane can save shots while this window is open.
+        // Thus read the shots again, and change only the selected shot.
+        const saved = _detailShots(await api.getDistanceDetail(code, participantId, distanceId));
+        const now = saved.find(shot => shot.shot_number === shotNumber);
+        if (now?.score !== previous?.score || Boolean(now?.is_x) !== Boolean(previous?.is_x)) {
+            alert(`Shot ${shotNumber} changed on another device. Nothing was saved. Check the scores and try again.`);
+            if (_detailContext === detailContext && currentCode === code) {
+                await openDetailModal(participantId, distanceId, participantName);
+            }
+            return;
+        }
+        const shots = saved.filter(shot => shot.shot_number !== shotNumber);
+        if (value) shots.push({shot_number: shotNumber, score: value === 'X' ? 10 : Number(value), is_x: value === 'X'});
+        // Each series is in order from the highest to the lowest, like on the lane page.
+        const ordered = sortSeries(shots, CONFIG.SERIES_SIZE, 'shot_number');
+
+        await api.replaceDistanceResults(code, participantId, distanceId, ordered, AppStorage.getHostSession());
         await Promise.all([loadParticipants(), loadResults()]);
         if (_detailContext === detailContext && currentCode === code) {
             await openDetailModal(participantId, distanceId, participantName);

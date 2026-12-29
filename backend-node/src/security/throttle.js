@@ -24,6 +24,14 @@ export function createLoginThrottle({ addressLimit = 100, now = Date.now } = {})
     entry.count++;
     if (entry.count >= limit) entry.lockedUntil = time + WINDOW_MS;
   }
+  // Give one attempt back. The lock starts when the count reaches the limit. Thus the
+  // lock ends when the count goes below the limit again.
+  function refund(key, limit) {
+    const entry = entries.get(key);
+    if (!entry || entry.count <= 0) return;
+    entry.count--;
+    if (entry.count < limit) entry.lockedUntil = 0;
+  }
   const keysFor = (role, id, address) => [
     [`${role}:${id}:${address}`, KEY_LIMIT],
     [`*:*:${address}`, addressLimit],
@@ -49,17 +57,13 @@ export function createLoginThrottle({ addressLimit = 100, now = Date.now } = {})
     },
     // The check did not run (the server was busy). Give the attempt back.
     release(role, id, address) {
-      for (const [key] of keysFor(role, id, address)) {
-        const entry = entries.get(key);
-        if (entry && entry.count > 0) entry.count--;
-      }
+      for (const [key, limit] of keysFor(role, id, address)) refund(key, limit);
     },
     // The password was correct. Remove the failures for this account.
     succeed(role, id, address) {
       const [account, total] = keysFor(role, id, address);
       entries.delete(account[0]);
-      const entry = entries.get(total[0]);
-      if (entry && entry.count > 0) entry.count--;
+      refund(...total);
     },
   };
 }

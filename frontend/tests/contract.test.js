@@ -354,3 +354,97 @@ test('a lane scores and reads its totals when the event has a viewer password', 
     assert.equal(b.run("document.getElementById('save-status')?.textContent"), 'Saved');
     assert.deepEqual(b.warnings.filter(args => /401|session/i.test(String(args))), []);
 });
+
+// Another device of the lane saves shots. `scores` is a list of points.
+const saveOnServer = (s, scores, session = s.host) => s.call('PUT', `/api/results/${CODE}/participant/${s.participant}/distance/${s.distance}`,
+    { shots: scores.map((score, index) => ({ shot_number: index + 1, score, is_x: false })) }, session);
+const savedShots = async s => (await s.call('GET', `/api/results/${CODE}/detail/${s.participant}/${s.distance}`, undefined, s.host))
+    .data.series.flatMap(series => series.shots).filter(shot => shot.score !== null).map(shot => shot.score);
+
+for (const [name, own, server] of [
+    ['an empty screen does not delete the shots of another device', [], [10, 9, 8, 7, 6, 5]],
+    ['a saved score does not replace a correction of the host', [5], [9]],
+]) {
+    test(`a change of the active distance sends no old scores: ${name}`, async t => {
+        const s = await stack(t);
+        const b = s.makeClient();
+        await openScoring(s, b);
+        for (const score of own) b.run(`inputScore(${score})`);
+        if (own.length) await waitFor(() => b.get('save-status').textContent === 'Saved', 'own score saved');
+        s.control.down = true;
+        b.run('wsClient.disconnect()');
+        await saveOnServer(s, server);
+        const next = (await s.call('POST', `/api/distances/${CODE}`, { title: 'Second' }, s.host)).data.id;
+        assert.equal((await s.call('PATCH', `/api/distances/${CODE}/${next}`, { status: 'active' }, s.host)).status, 200);
+        s.control.down = false;
+        await b.run('_reconcile()');
+        assert.equal(b.run('currentDistanceId'), next);
+        assert.deepEqual(await savedShots(s), server);
+    });
+}
+
+test('the "Back" button without a connection makes no unsent scores when nothing changed', async t => {
+    const s = await stack(t);
+    const b = s.makeClient();
+    await openScoring(s, b);
+    b.run('inputScore(5)');
+    await waitFor(() => b.get('save-status').textContent === 'Saved', 'score saved');
+    s.control.down = true;
+    b.run('wsClient.disconnect()');
+    await b.run('backToParticipants()');
+    assert.equal(b.visible(), 'participants-screen');
+    assert.equal(b.storage.getPendingResults(CODE, 1).length, 0);
+    await saveOnServer(s, [9]);
+    s.control.down = false;
+    await b.run('loadLaneParticipants()');
+    assert.deepEqual(await savedShots(s), [9]);
+});
+
+for (const [name, change] of [
+    ['exits', storage => { storage.clearEventCode('client'); storage.clearLane(); }],
+    ['opens a different event', storage => storage.saveEventCode('OTHER1', 'client')],
+]) {
+    test(`the first tab saves its scores when a second tab ${name}`, async t => {
+        const s = await stack(t);
+        const b = s.makeClient();
+        await openScoring(s, b);
+        change(b.storage);
+        b.run('inputScore(8)');
+        await waitFor(() => b.get('save-status').textContent === 'Saved', 'score saved');
+        assert.deepEqual(await savedShots(s), [8]);
+        assert.equal(b.storage.getRecoveryResults().length, 0);
+        await b.run('_reconcile()');
+        assert.equal(b.visible(), 'score-screen');
+        assert.equal(b.run('results.length'), 1);
+    });
+}
+
+test('a refresh keeps the shot that the user selected for a correction', async t => {
+    const s = await stack(t);
+    const b = s.makeClient();
+    await openScoring(s, b);
+    b.run('inputScore(9)');
+    b.run('inputScore(8)');
+    await waitFor(async () => (await savedShots(s)).length === 2, 'two shots saved');
+    await wait(200);
+    b.run(`selectShot(1, 2, { currentTarget: document.querySelector('[data-series="1"][data-shot="2"]') })`);
+    await b.run('_reconcile()');
+    b.run('inputScore(7)');
+    await waitFor(async () => (await savedShots(s)).at(-1) === 7, 'correction saved');
+    assert.deepEqual(await savedShots(s), [9, 7]);
+});
+
+test('a host correction of another shot keeps the shot that the user selected', async t => {
+    const s = await stack(t);
+    const b = s.makeClient();
+    await openScoring(s, b);
+    for (const score of [9, 8, 7, 6]) b.run(`inputScore(${score})`);
+    await waitFor(async () => (await savedShots(s)).length === 4, 'four shots saved');
+    await wait(200);
+    b.run(`selectShot(1, 2, { currentTarget: document.querySelector('[data-series="1"][data-shot="2"]') })`);
+    await saveOnServer(s, [9, 8, 7, 5]);
+    await waitFor(() => b.run('results[3].score') === 5, 'the correction of the host shows');
+    b.run('inputScore(7)');
+    await waitFor(async () => (await savedShots(s))[1] === 7, 'correction saved');
+    assert.deepEqual(await savedShots(s), [9, 7, 7, 5]);
+});

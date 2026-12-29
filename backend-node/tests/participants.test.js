@@ -194,3 +194,15 @@ test("an event has a limit for the number of participants", async (t) => {
   assert.equal((await request("POST", url(), person(), host)).status, 403);
   assert.equal((await request("POST", url("/import"), { csv_content: rows(0, 2) }, host)).status, 403);
 });
+
+test("a CSV import skips empty rows and reports the row numbers of the file", async (t) => {
+  const { request, url, host } = await setup(t);
+  const text = "name;lane;shift\nA;1;A\n\nB;x;A\n;;\n\"C\nD\";2;A\r\nE;y;A\n";
+  const result = (await request("POST", url("/import"), csv(text), host)).data;
+  assert.deepEqual(result, {
+    added: 2, failed: 2,
+    errors: ["Row 4: lane must be from 1 to 999, got 'x'", "Row 7: lane must be from 1 to 999, got 'y'"],
+  });
+  const open = await request("POST", url("/import"), csv('name,lane,shift\n\nA,1,"A\n'), host);
+  assert.match(open.data.detail, /the quote in row 3 has no closing quote/);
+});

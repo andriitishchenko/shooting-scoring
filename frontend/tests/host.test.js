@@ -37,6 +37,9 @@ function createHostContext() {
     return { context, resultsContainer };
 }
 
+// The answer of the detail request for a list of saved shots.
+const detailOf = shots => ({ series: [{ shots: shots.map(({ shot_number, score, is_x }) => ({ shot: shot_number, score, is_x })) }] });
+
 test('host can open an empty cell for a distance that has started', () => {
     const { context, resultsContainer } = createHostContext();
     vm.runInContext(`
@@ -85,6 +88,7 @@ test('host serializes full-series edits while a replacement request is in flight
     const requestHold = new Promise(resolve => { releaseRequest = resolve; });
     const replacements = [];
     context.api = {
+        async getDistanceDetail() { return detailOf([{ shot_number: 1, score: 8, is_x: false }]); },
         async replaceDistanceResults(code, participantId, distanceId, shots) {
             replacements.push({ code, participantId, distanceId, shots });
             await requestHold;
@@ -188,7 +192,7 @@ test('host builds the QR code in the browser from the shared event URL', () => {
 test('a correction of the host keeps each series ordered from the highest to the lowest', async () => {
     const { context } = createHostContext();
     const replacements = [];
-    context.api = { async replaceDistanceResults(code, participantId, distanceId, shots) { replacements.push(JSON.parse(JSON.stringify(shots))); } };
+    context.api = { async getDistanceDetail() { return detailOf([{ shot_number: 1, score: 9, is_x: false }, { shot_number: 2, score: 5, is_x: false }, { shot_number: 4, score: 3, is_x: false }]); }, async replaceDistanceResults(code, participantId, distanceId, shots) { replacements.push(JSON.parse(JSON.stringify(shots))); } };
     context.loadParticipants = async () => {};
     context.loadResults = async () => {};
     context.window.prompt = () => '10';
@@ -206,7 +210,7 @@ test('a correction of the host keeps each series ordered from the highest to the
 test('a correction of the host that lowers a shot moves it down in its series', async () => {
     const { context } = createHostContext();
     const replacements = [];
-    context.api = { async replaceDistanceResults(code, participantId, distanceId, shots) { replacements.push(JSON.parse(JSON.stringify(shots))); } };
+    context.api = { async getDistanceDetail() { return detailOf([{ shot_number: 1, score: 10, is_x: true }, { shot_number: 2, score: 9, is_x: false }, { shot_number: 3, score: 5, is_x: false }]); }, async replaceDistanceResults(code, participantId, distanceId, shots) { replacements.push(JSON.parse(JSON.stringify(shots))); } };
     context.loadParticipants = async () => {};
     context.loadResults = async () => {};
     context.window.prompt = () => '2';
@@ -216,4 +220,21 @@ test('a correction of the host that lowers a shot moves it down in its series', 
     `, context);
     await vm.runInContext('editDetailShot(1)', context);
     assert.deepEqual(replacements[0].map(shot => [shot.shot_number, shot.score, shot.is_x]), [[1, 9, false], [2, 5, false], [3, 2, false]]);
+});
+
+test('a correction stops when the lane changed the same shot meanwhile', async () => {
+    const { context } = createHostContext();
+    let saves = 0;
+    const alerts = [];
+    context.alert = text => alerts.push(text);
+    context.api = { async getDistanceDetail() { return detailOf([{ shot_number: 1, score: 6, is_x: false }]); }, async replaceDistanceResults() { saves++; } };
+    context.openDetailModal = async () => { context.reopened = true; };
+    vm.runInContext(`
+        currentCode = 'EVENT';
+        _detailContext = { participantId: 4, distanceId: 10, shots: [{ shot_number: 1, score: 8, is_x: false }] };
+    `, context);
+    await vm.runInContext('editDetailShot(1)', context);
+    assert.equal(saves, 0);
+    assert.match(alerts[0], /Shot 1 changed on another device/);
+    assert.equal(context.reopened, true);
 });

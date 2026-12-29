@@ -147,3 +147,22 @@ test("the hasher refuses new work when too many tasks wait", async () => {
   assert.ok(results.filter((r) => r.status === "fulfilled").length >= 3);
   assert.match(await limited.hash("after"), /^scrypt\$12\$/);
 });
+
+test("a correct password on the last attempt does not lock the address", () => {
+  for (const refund of ["succeed", "release"]) {
+    const throttle = createLoginThrottle({ addressLimit: 5 });
+    for (let i = 0; i < 4; i++) throttle.reserve("lane", String(i), "a");
+    throttle.reserve("host", "-", "a");
+    throttle[refund]("host", "-", "a");
+    throttle.reserve("host", "-", "a"); // This attempt fails. The address has 5 failures now.
+    throws429(() => throttle.reserve("viewer", "-", "a"));
+  }
+});
+
+test("an attempt that is given back does not lock the account", () => {
+  const throttle = createLoginThrottle();
+  for (let i = 0; i < 10; i++) throttle.reserve("host", "-", "a");
+  throttle.release("host", "-", "a");
+  throttle.reserve("host", "-", "a");
+  throws429(() => throttle.reserve("host", "-", "a"));
+});

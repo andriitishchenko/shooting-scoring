@@ -389,3 +389,15 @@ test("a logout ends only the session of the request and closes its socket", asyn
   assert.equal((await request("DELETE", `/api/sessions/${event.code}/current`)).status, 200);
   assert.equal((await request("DELETE", `/api/sessions/${event.code}/current`, undefined, "unknown-session-value-1")).status, 200);
 });
+
+test("an empty viewer password is refused but does not count as a failed login", async (t) => {
+  const { request, createEvent } = await startApp(t);
+  const { code, host } = await createEvent();
+  assert.equal((await request("PATCH", `/api/properties/${code}`, { viewer_password: "arrow-test-12345" }, host)).status, 200);
+  for (let i = 0; i < 12; i++) {
+    const answer = await login(request, code, "viewer", i % 2 ? { password: "" } : {});
+    assert.equal(answer.status, 401);
+    assert.equal(answer.data.detail, "Invalid viewer password");
+  }
+  assert.equal((await login(request, code, "viewer", { password: "arrow-test-12345" })).status, 200);
+});

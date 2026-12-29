@@ -88,7 +88,7 @@ export function importParticipants(db, csv) {
       fail(400, `Invalid CSV: the quote in row ${error.row} has no closing quote`);
     }
     if (!rows.length) fail(400, "Invalid CSV: the file has no header row");
-    const headers = rows.shift().map((name) => name.trim().toLowerCase());
+    const headers = rows.shift().fields.map((name) => name.trim().toLowerCase());
     if (!["name", "lane", "shift"].every((name) => headers.includes(name)))
       fail(400, `CSV must contain the columns name, lane, and shift. Found: ${headers.join(", ")}`);
     if (rows.length > 500) fail(400, "Too many rows (max 500)");
@@ -96,8 +96,8 @@ export function importParticipants(db, csv) {
     let added = 0;
     let highest = 0;
     const errors = [];
-    rows.forEach((row, index) => {
-      const cell = Object.fromEntries(headers.map((name, column) => [name, row[column] ?? ""]));
+    rows.forEach(({ number, fields }) => {
+      const cell = Object.fromEntries(headers.map((name, column) => [name, fields[column] ?? ""]));
       const name = cell.name.trim();
       const lane = cell.lane.trim();
       const shift = cell.shift.trim().toUpperCase();
@@ -112,7 +112,7 @@ export function importParticipants(db, csv) {
         name, Number(lane), [...shift].slice(0, 4).join(""),
       ))
         error = "the participant is already in the event (same name, lane, and shift)";
-      if (error) return errors.push(`Row ${index + 2}: ${error}`);
+      if (error) return errors.push(`Row ${number}: ${error}`);
       insert(db, {
         name,
         lane_number: Number(lane),

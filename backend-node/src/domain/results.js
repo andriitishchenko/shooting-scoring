@@ -79,7 +79,7 @@ export function replaceResults(db, auth, token, participantId, distanceId, shots
     const distance = findDistance(db, distanceId);
     if (distance.status === "pending") fail(403, "Distance has not started");
     // A lane can also replace the shots of a finished distance while the event runs.
-    // Unsent scores of a lane arrive after the distance ends. See DOCS/todo.md, "Open".
+    // Unsent scores of a lane arrive after the distance ends. The last write wins.
     if (shots.some((s) => s.shot_number > distance.shots_count))
       fail(422, "Shot number exceeds the distance limit");
     write(db, participantId, distance, shots, true);
@@ -170,7 +170,8 @@ export function leaderboard(db) {
       ),
       (row) => row.participant_id,
     );
-    const grouped = {};
+    // The key has text from the participant. An object without a prototype accepts each key, also `__proto__`.
+    const grouped = Object.create(null);
     for (const p of db.all(
       "SELECT id, name, lane, shift, COALESCE(age_category, 'unknown') AS age_category, COALESCE(group_type, 'unknown') AS group_type, COALESCE(gender, 'unknown') AS gender, COALESCE(shooting_type, 'unknown') AS shooting_type FROM participants",
     )) {

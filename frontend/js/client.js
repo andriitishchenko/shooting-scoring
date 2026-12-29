@@ -1,4 +1,6 @@
 // Keep session credentials out of HTML attributes.
+// Another tab of this browser can use a different event. Thus give the event code of this
+// page to each AppStorage call that accepts one. The default code is the code of the last tab.
 'use strict';
 
 function _esc(s) {
@@ -89,7 +91,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     }
     const savedCode = AppStorage.getEventCode('client');
     const savedLane = AppStorage.getLane();
-    const savedSid = savedLane ? AppStorage.getLaneSession(savedLane) : null;
+    const savedSid = savedLane ? AppStorage.getLaneSession(savedLane, savedCode) : null;
     if (savedCode) document.getElementById('code-input').value = savedCode;
     if (savedCode && _validCode(savedCode) && savedLane && savedSid) {
         currentCode = savedCode;
@@ -162,14 +164,14 @@ async function _tryAutoLogin(lane, sessionId) {
         const res = await api.laneLogin(context.code, lane, sessionId);
         if (!_isCurrent(context)) return;
         if (res.status === 'password_required') {
-            AppStorage.clearLaneSession(lane);
+            AppStorage.clearLaneSession(lane, context.code);
             AppStorage.clearLane();
         }
         await _handleLaneLoginResult(res, lane);
     } catch (error) {
         if (!_isCurrent(context)) return;
         if (error.status === 401 || error.status === 403) {
-            AppStorage.clearLaneSession(lane);
+            AppStorage.clearLaneSession(lane, context.code);
             AppStorage.clearLane();
             _showLaneAuthScreen(lane);
         } else {
@@ -253,7 +255,7 @@ async function selectLane(laneNumber) {
     currentLane = laneNumber;
     const context = _context();
     try {
-        const res = await api.laneLogin(context.code, laneNumber, AppStorage.getLaneSession(laneNumber));
+        const res = await api.laneLogin(context.code, laneNumber, AppStorage.getLaneSession(laneNumber, context.code));
         if (_isCurrent(context)) await _handleLaneLoginResult(res, laneNumber);
     } catch (error) {
         if (_isCurrent(context)) _reportError('Could not access the lane.', error);
@@ -264,7 +266,7 @@ async function _handleLaneLoginResult(res, laneNumber) {
     if (res.status === 'created' || res.status === 'ok') {
         currentLane = laneNumber;
         AppStorage.saveLane(laneNumber);
-        AppStorage.saveLaneSession(laneNumber, res.session_id);
+        AppStorage.saveLaneSession(laneNumber, res.session_id, currentCode);
         AppStorage.clearAllParticipantStates();
         const context = _context();
         if (res.status === 'created') {
@@ -452,7 +454,7 @@ async function submitLanePassword() {
     }
 }
 
-function _connectClientWS(sessionId = AppStorage.getLaneSession(currentLane)) {
+function _connectClientWS(sessionId = AppStorage.getLaneSession(currentLane, currentCode)) {
     if (!sessionId || !currentLane) return;
     wsClient?.disconnect();
     const context = _context();
@@ -475,12 +477,13 @@ function _connectClientWS(sessionId = AppStorage.getLaneSession(currentLane)) {
 function _reconcile() {
     const context = _context();
     const task = reconcileQueue.then(async () => {
-        if (!_isCurrent(context) || !context.code || !context.lane || !AppStorage.getLaneSession(context.lane)) return;
+        if (!_isCurrent(context) || !context.code || !context.lane || !AppStorage.getLaneSession(context.lane, context.code)) return;
         const screen = _visibleScreen();
         const navigation = navigationVersion;
         const participantId = currentParticipant?.id;
         const distanceId = currentDistanceId;
         const scoreVersion = _scoreVersion(context.code, participantId);
+        const shotsCount = _getActiveDist()?.shots_count;
         await loadLaneParticipants();
         if (!_isCurrent(context) || navigation !== navigationVersion) return;
         if (screen !== 'score-screen' || !participantId) return;
@@ -488,7 +491,7 @@ function _reconcile() {
         if (eventData?.status !== 'started' || !activeDistance) {
             // Do not send saved scores again. The server refuses them after the event
             // finishes, and the page then shows them as scores that were not sent.
-            if (AppStorage.getPendingResult(context.code, participantId, distanceId)) await _autoSave();
+            await _autoSave();
             if (eventData?.status === 'finished') {
                 for (const pending of AppStorage.getPendingResults(context.code, context.lane)) _archiveFinishedPending(pending);
             }
@@ -513,15 +516,13 @@ function _reconcile() {
             _showScreen('participants-screen');
             return;
         }
-        participantState = AppStorage.getParticipantState(participantId) || participantState;
+        participantState = AppStorage.getParticipantState(participantId, context.code) || participantState;
         const state = participantState?.distances.find(distance => distance.distance_id === distanceId);
         if (state && scoreVersion === _scoreVersion(context.code, participantId)) {
             const shots = sortSeries(state.shots.map(shot => ({ participant_id: participantId, distance_id: distanceId, ...shot })));
-            // Other shots than the shots of this device: the hint of the delete button is old.
-            if (_shotKey(shots) !== _shotKey(results)) _lastEntry = null;
-            results = shots;
+            _showServerShots(shots);
         }
-        renderScoreGrid();
+        if (activeDistance.shots_count !== shotsCount) _redrawScoreGrid();
         updateTotalScore();
     });
     reconcileQueue = task.catch(error => {
@@ -532,13 +533,41 @@ function _reconcile() {
 
 const _shotKey = list => JSON.stringify(list.map(({ shot, score, is_x }) => [shot, score, Boolean(is_x)]).sort((a, b) => a[0] - b[0]));
 
+// Show the shots that the server has. Do not draw the grid when nothing changed, because
+// the user can have a shot selected for a correction.
+function _showServerShots(shots) {
+    if (_shotKey(shots) === _shotKey(results)) return;
+    const before = results;
+    results = shots;
+    _lastEntry = null; // The hint of the delete button is for the old shots.
+    _redrawScoreGrid(before);
+}
+
+// Draw the grid and keep the selected shot, if this shot has the same score as before.
+function _redrawScoreGrid(before = results) {
+    const selected = _currentShot;
+    const scoreOf = list => _shotKey(list.filter(result => result.shot === selected.shotNum));
+    const keep = selected && before.some(result => result.shot === selected.shotNum) && scoreOf(before) === scoreOf(results);
+    renderScoreGrid();
+    if (!keep) return;
+    _currentShot = selected;
+    _markShot(selected);
+}
+
+function _markShot({ series, shot }) {
+    const button = document.querySelector(`[data-series="${series}"][data-shot="${shot}"]`);
+    if (!button) return;
+    document.querySelectorAll('.shot-btn').forEach(other => other.classList.remove('selected'));
+    button.classList.add('selected');
+}
+
 // A score update changes one participant. Load only that participant, not the whole lane.
 async function _refreshParticipantState(participantId, context) {
     const version = _scoreVersion(context.code, participantId);
     const state = await api.getParticipantState(context.code, participantId);
     if (!_isCurrent(context) || version !== _scoreVersion(context.code, participantId)) return;
     const merged = _mergePendingResults(participantId, state);
-    AppStorage.saveParticipantState(participantId, merged);
+    AppStorage.saveParticipantState(participantId, merged, context.code);
     const screen = _visibleScreen();
     if (screen === 'participants-screen') {
         renderParticipantsList();
@@ -547,11 +576,7 @@ async function _refreshParticipantState(participantId, context) {
         const active = merged.distances.find(distance => distance.distance_id === currentDistanceId);
         if (active?.status === 'active') {
             const shots = sortSeries(active.shots.map(shot => ({ participant_id: participantId, distance_id: currentDistanceId, ...shot })));
-            if (_shotKey(shots) !== _shotKey(results)) {
-                results = shots;
-                _lastEntry = null;
-                renderScoreGrid();
-            }
+            _showServerShots(shots);
         }
         updateTotalScore();
     }
@@ -617,7 +642,7 @@ async function _refreshAllParticipantStates() {
         if (item.status === 'rejected') { failed++; continue; }
         const participant = item.value;
         if (participant.version === _scoreVersion(context.code, participant.id)) {
-            AppStorage.saveParticipantState(participant.id, _mergePendingResults(participant.id, participant.state));
+            AppStorage.saveParticipantState(participant.id, _mergePendingResults(participant.id, participant.state), context.code);
         }
     }
     if (failed) _notice(`Could not refresh the scores of ${failed} participant${failed === 1 ? '' : 's'}. The saved scores are shown.`);
@@ -625,7 +650,7 @@ async function _refreshAllParticipantStates() {
 
 function _mergePendingResults(participantId, serverState) {
     const state = JSON.parse(JSON.stringify(serverState));
-    const sessionId = AppStorage.getLaneSession(currentLane);
+    const sessionId = AppStorage.getLaneSession(currentLane, currentCode);
     if (!sessionId) return state;
     for (const pending of AppStorage.getPendingResults(currentCode, currentLane)) {
         if (pending.session_id !== sessionId) continue;
@@ -647,7 +672,7 @@ function _mergePendingResults(participantId, serverState) {
 async function _syncPendingResults() {
     const code = currentCode;
     const lane = currentLane;
-    const sessionId = AppStorage.getLaneSession(lane);
+    const sessionId = AppStorage.getLaneSession(lane, code);
     if (!sessionId) return;
     for (const pending of AppStorage.getPendingResults(code, lane)) {
         if (pending.session_id !== sessionId) { _archiveStalePending(pending); continue; }
@@ -682,7 +707,7 @@ function renderParticipantsList() {
     const sorted = [...participants].sort((a, b) => a.shift.localeCompare(b.shift));
 
     container.innerHTML = sorted.map(p => {
-        const state = AppStorage.getParticipantState(p.id);
+        const state = AppStorage.getParticipantState(p.id, currentCode);
         let distSummary = '';
         if (distances.length) {
             const tags = distances.map(d => {
@@ -728,7 +753,7 @@ async function submitParticipant(e) {
     const context = _context();
     const button = document.querySelector('#participant-form button[type="submit"]');
     if (button) button.disabled = true;
-    const sid = AppStorage.getLaneSession(currentLane);
+    const sid = AppStorage.getLaneSession(currentLane, currentCode);
     const participant = {
         name:            document.getElementById('p-name').value,
         lane_number:     currentLane,
@@ -772,7 +797,7 @@ async function openScoreInput(participantId) {
     try {
         state = await api.getParticipantState(context.code, participantId);
     } catch (error) {
-        state = AppStorage.getParticipantState(participantId);
+        state = AppStorage.getParticipantState(participantId, context.code);
         if (!state) throw error;
         _reportError('Could not load current scores. The saved scores on this device are shown.', error);
     }
@@ -780,7 +805,7 @@ async function openScoreInput(participantId) {
     if (eventData.status !== 'started' || _getActiveDist()?.id !== activeDist.id) return _reconcile();
     currentParticipant = participant;
     participantState = _mergePendingResults(participantId, state);
-    AppStorage.saveParticipantState(participantId, participantState);
+    AppStorage.saveParticipantState(participantId, participantState, context.code);
 
     const activeState = participantState.distances.find(d => d.distance_id === activeDist.id);
     currentDistanceId = activeDist.id;
@@ -795,6 +820,8 @@ async function openScoreInput(participantId) {
     _lastEntry = null;
 
     _showScreen('score-screen');
+    const unsent = AppStorage.getPendingResult(context.code, participantId, activeDist.id);
+    document.getElementById('save-status').textContent = unsent ? 'Saved on device; waiting to sync' : '';
     document.getElementById('participant-name').textContent = currentParticipant.name;
     renderScoreGrid();
     updateTotalScore();
@@ -988,8 +1015,11 @@ function _mapForApi() {
     }));
 }
 
+// Send the shots of the open participant again, but only when the device has unsent shots.
+// Without unsent shots, the shots on the screen can be older than the shots on the server.
 async function _autoSave() {
     if (!currentParticipant || !currentDistanceId) return true;
+    if (!AppStorage.getPendingResult(currentCode, currentParticipant.id, currentDistanceId)) return true;
     return _saveCurrentResults();
 }
 
@@ -999,7 +1029,7 @@ async function _saveCurrentResults() {
     const participantId = currentParticipant.id;
     const distanceId = currentDistanceId;
     const lane = currentLane;
-    const sessionId = AppStorage.getLaneSession(lane);
+    const sessionId = AppStorage.getLaneSession(lane, code);
     const version = _scoreVersion(code, participantId) + 1;
     scoreVersions.set(`${code}:${participantId}`, version);
     const snapshot = _mapForApi().map(({shot_number, score, is_x}) => ({shot_number, score, is_x}));
@@ -1016,7 +1046,7 @@ async function _saveCurrentResults() {
             try {
                 const fresh = await api.getParticipantState(code, participantId, sessionId);
                 if (currentCode === code && currentLane === lane && _scoreVersion(code, participantId) === version) {
-                    AppStorage.saveParticipantState(participantId, _mergePendingResults(participantId, fresh));
+                    AppStorage.saveParticipantState(participantId, _mergePendingResults(participantId, fresh), code);
                 }
             } catch (error) { _reportError('Scores were saved. Could not refresh the totals.', error); }
         }
@@ -1045,7 +1075,7 @@ async function _queueResultReplacement(code, participantId, distanceId, lane, se
             _archiveStalePending(pending);
             return { sent: false, cleared: false };
         }
-        if (!sessionId || AppStorage.getLaneSession(lane) !== sessionId) return { sent: false, cleared: false };
+        if (!sessionId || AppStorage.getLaneSession(lane, code) !== sessionId) return { sent: false, cleared: false };
         const latestShots = pending?.shots ?? fallbackShots;
         await api.replaceDistanceResults(
             code, participantId, distanceId, latestShots, sessionId
@@ -1078,9 +1108,7 @@ async function backToParticipants() {
             }
         }
     }
-    if (results.length || AppStorage.getPendingResult(currentCode, currentParticipant?.id, currentDistanceId)) {
-        await _autoSave();
-    }
+    await _autoSave();
     currentParticipant = null;
     currentDistanceId = null;
     results = [];
@@ -1104,7 +1132,7 @@ function handleLaneSessionReset(data) {
     }
     for (const pending of AppStorage.getPendingResults(currentCode, currentLane)) _archiveStalePending(pending);
     contextVersion++;
-    AppStorage.clearLaneSession(currentLane);
+    AppStorage.clearLaneSession(currentLane, currentCode);
     AppStorage.clearLane();
     currentLane = null;
     currentParticipant = null;

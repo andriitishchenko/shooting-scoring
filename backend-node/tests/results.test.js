@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runningEvent } from "./helpers.js";
+import { runningEvent, startApp } from "./helpers.js";
 
 async function setup(t) {
   const ctx = await runningEvent(t);
@@ -303,4 +303,19 @@ test("the state counts the shots that were taken, also for a finished distance",
   state = (await request("GET", urls.state)).data.distances;
   assert.deepEqual([state[0].status, state[0].shots, state[0].shots_taken], ["finished", [], 3]);
   assert.deepEqual([state[1].status, state[1].shots_taken], ["active", 0]);
+});
+
+test("a participant with special category values does not break the leaderboard", async (t) => {
+  const { request, createEvent } = await startApp(t);
+  const { code, host } = await createEvent();
+  const person = { name: "Special", lane_number: 1, shift: "A", gender: "_", shooting_type: "proto__" };
+  const { id } = (await request("POST", `/api/participants/${code}`, person, host)).data;
+  await request("PATCH", `/api/events/${code}`, { status: "started" }, host);
+  const [distance] = (await request("GET", `/api/distances/${code}`)).data;
+  await request("PATCH", `/api/distances/${code}/${distance.id}`, { status: "active" }, host);
+  const url = `/api/results/${code}/participant/${id}/distance/${distance.id}`;
+  assert.equal((await request("PUT", url, { shots: [{ shot_number: 1, score: 9, is_x: false }] }, host)).status, 200);
+  const board = await request("GET", `/api/results/${code}/leaderboard`);
+  assert.equal(board.status, 200);
+  assert.deepEqual(Object.entries(board.data).map(([key, list]) => [key, list[0].name]), [["__proto__", "Special"]]);
 });

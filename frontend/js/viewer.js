@@ -265,33 +265,40 @@ function exitViewer(silent = false, code = currentCode) {
 }
 
 // ── Load + route ─────────────────────────────────────────────────────────
+// Two loads can run at the same time. The screen ignores an answer that is older than the
+// data on the screen. It does not wait for the newest load, because on a slow network
+// a new load can start before each answer.
+let _loadRequest  = 0;
+let _shownRequest = 0;
 async function _loadAndRender() {
     if (!currentCode) return;
+    const code = currentCode;
+    const request = ++_loadRequest;
+    const isOld = () => currentCode !== code || request < _shownRequest;
     try {
-        const code = currentCode;
-        [eventObj, distancesInfo] = await Promise.all([
+        const [event, distances] = await Promise.all([
             api.getEvent(code),
             api.getDistances(code),
         ]);
-        if (currentCode !== code || !_applyEvent(eventObj, code)) return;
+        if (isOld() || !_applyEvent(event, code)) return;
 
-        if (eventObj.status === 'created') {
-            // Pre-competition: show participant roster by lane + shift
-            const participants = await api.getParticipants(currentCode);
-            renderParticipantRoster(participants);
-        } else {
-            // Competition running or finished: show ranked leaderboard
-            const leaderboard = await api.getLeaderboard(currentCode);
-            renderLeaderboard(leaderboard);
-        }
+        // Pre-competition: the participant roster by lane + shift. Then: the ranked leaderboard.
+        const created = event.status === 'created';
+        const data = await (created ? api.getParticipants(code) : api.getLeaderboard(code));
+        if (isOld()) return;
+        _shownRequest = request;
+        eventObj = event;
+        distancesInfo = distances;
+        if (created) renderParticipantRoster(data);
+        else renderLeaderboard(data);
     } catch (err) {
+        if (isOld()) return;
         console.error('Viewer error:', err);
         // The event does not exist any more. Forget it. Other errors keep the saved data.
-        if (_eventGone(err)) { if (currentCode) exitViewer(true); return; }
+        if (_eventGone(err)) { exitViewer(true); return; }
         // The session ended (for example, the host set a viewer password). Log in again.
         // Forget the session first. Otherwise the login gives the same session again.
         if (err.status === 401) {
-            const code = currentCode;
             _clearTimers();
             AppStorage.clearViewerSession();
             return _relogin(code);

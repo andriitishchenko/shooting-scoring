@@ -1162,3 +1162,103 @@ test('the saved epochs ignore damaged data', () => {
     b.storage.saveViewerEpoch('ABC123', 2);
     assert.equal(b.storage.getViewerEpoch('ABC123'), 2);
 });
+
+test('the "Start" and "Finish" buttons follow the status of each event that opens on the page', async () => {
+    let status = 'started';
+    const { b } = hostContext({ async getEvent() { return { status }; } });
+    const hidden = () => ['start-btn', 'finish-btn'].map(id => b.get(id).classList.contains('hidden'));
+    await b.run('loadEventData()');
+    assert.deepEqual(hidden(), [true, false]);
+    status = 'created';
+    await b.run('loadEventData()');
+    assert.deepEqual(hidden(), [false, true]);
+    status = 'finished';
+    await b.run('loadEventData()');
+    assert.deepEqual(hidden(), [true, true]);
+});
+
+const boardOf = name => ({ male_recurve: [{ id: 1, name, lane_shift: '1A', total_score: 9, ten_count: 0, x_count: 0, avg_score: 9, distance_scores: [] }] });
+const shownText = element => [element.textContent, element.innerHTML, ...element.children.map(shownText)].join(' ');
+
+test('an older answer cannot replace a newer leaderboard on the viewer screen', async () => {
+    const holds = [deferred(), deferred()];
+    let call = 0;
+    const { b } = viewerContext({
+        async getEvent() { return { status: 'started' }; },
+        async getLeaderboard() { const mine = call++; await holds[mine].promise; return boardOf(mine ? 'Newer' : 'Older'); },
+    });
+    b.run(`currentCode = 'ABC123'`);
+    const older = b.run('_loadAndRender()');
+    await tick();
+    const newer = b.run('_loadAndRender()');
+    await tick();
+    holds[1].resolve(); await newer;
+    holds[0].resolve(); await older;
+    assert.match(shownText(b.get('leaderboard')), /Newer/);
+    assert.doesNotMatch(shownText(b.get('leaderboard')), /Older/);
+});
+
+test('the viewer screen shows an answer also when a newer load is on its way', async () => {
+    const hold = deferred();
+    let call = 0;
+    const { b } = viewerContext({
+        async getEvent() { return { status: 'started' }; },
+        async getLeaderboard() { if (call++) await hold.promise; return boardOf('First'); },
+    });
+    b.run(`currentCode = 'ABC123'`);
+    const first = b.run('_loadAndRender()');
+    const second = b.run('_loadAndRender()');
+    await first;
+    assert.match(shownText(b.get('leaderboard')), /First/);
+    hold.resolve(); await second;
+});
+
+test('the host results show a group with a special key, scored or not', async () => {
+    const entry = { id: 1, name: 'Scored', lane_shift: '1A', total_score: 9, ten_count: 0, x_count: 0, avg_score: 9, distance_scores: [] };
+    const special = { gender: '_', shooting_type: 'proto__', shift: 'A', lane_number: 1 };
+    for (const board of [{}, JSON.parse(`{"__proto__":[${JSON.stringify(entry)}]}`)]) {
+        const { b } = hostContext({
+            async getLeaderboard() { return board; },
+            async getParticipants() { return [{ id: 1, name: 'Scored', ...special }, { id: 2, name: 'Unscored', ...special }]; },
+        });
+        b.get('filter-gender').value = b.get('filter-type').value = '';
+        await b.run('loadResults()');
+        assert.match(b.get('results-container').innerHTML, /Scored/);
+        assert.match(b.get('results-container').innerHTML, /Unscored/);
+    }
+});
+
+test('a reload of the distances keeps the title that the user types', () => {
+    const { b } = hostContext();
+    const field = value => Object.assign(b.document.createElement('input'), {
+        className: 'dist-title-input', dataset: { distId: '5' }, value, defaultValue: 'Old', selectionStart: 2, selectionEnd: 3,
+        removed: [], removeAttribute(name) { this.removed.push(name); },
+        focus() { this.focused = true; }, setSelectionRange(...range) { this.range = range; },
+    });
+    for (const [typed, expected] of [['New ti', 'New ti'], ['Old', 'From server']]) {
+        const before = field(typed), after = field('From server');
+        b.document.activeElement = before;
+        b.document.querySelector = selector => (selector === '.dist-title-input[data-dist-id="5"]' ? after : null);
+        b.run(`currentDistances = [{ id: 5, title: 'From server', status: 'pending', shots_count: 3 }]; renderDistances();`);
+        assert.deepEqual(before.removed, ['data-blur']);
+        assert.equal(after.value, expected);
+        assert.equal(after.focused, true);
+        assert.deepEqual(after.range, [2, 3]);
+    }
+});
+
+test('a reload during quick clicks on the shot count shows and keeps the last count', async () => {
+    const hold = deferred();
+    const sent = [];
+    const { b } = hostContext({
+        async getDistances() { return [{ id: 5, title: 'A', status: 'pending', shots_count: 3 }]; },
+        async updateDistance(code, id, data) { sent.push(data.shots_count); await hold.promise; },
+    });
+    await b.run('loadDistances()');
+    const first = b.run('changeShots(5, 1)');
+    await b.run('loadDistances()');
+    assert.match(b.get('distances-list').innerHTML, /id="shots-val-5">4</);
+    hold.resolve(); await first;
+    await b.run('changeShots(5, 1)');
+    assert.deepEqual(sent, [4, 5]);
+});

@@ -208,7 +208,7 @@ test('an approval shows the new password like the first entry to a lane', async 
     await wait(80);
     assert.equal(b.visible(), 'lane-password-screen');
     assert.equal(b.get('lane-pw-display').textContent, 'NEW123');
-    assert.equal(b.storage.getLaneSession(3), 'fresh-session');
+    assert.equal(b.storage.getLaneSession(3, 'EVENT1'), 'fresh-session');
     assert.equal(b.storage.getLane(), 3);
     assert.equal(b.storage.getResetRequest('EVENT1', 3), null);
     assert.equal(b.run('wsClient.connected'), true);

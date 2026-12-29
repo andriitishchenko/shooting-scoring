@@ -22,6 +22,7 @@ function clientContext() {
     };
     browser.load('scoring.js');
     browser.load('client.js');
+    browser.storage.saveEventCode('EVENT1', 'client');
     browser.storage.saveLaneSession(1, 'lane-token');
     browser.storage.saveLane(1);
     browser.run(`
@@ -44,8 +45,9 @@ test('reconnect refresh keeps the active scoring screen open', async () => {
     assert.equal(b.get('total-score').textContent, 9);
 });
 
-test('reconnect refresh saves and opens a newly active distance', async () => {
+test('reconnect refresh sends the unsent scores and opens a newly active distance', async () => {
     const b = clientContext();
+    b.storage.savePendingResults('EVENT1', 4, 7, 1, 'lane-token', [{ shot_number: 1, score: 9, is_x: false }]);
     b.data.distances = [{ id: 7, status: 'finished', shots_count: 3 }, { id: 8, status: 'active', shots_count: 3 }];
     b.data.state.distances[0].status = 'finished';
     b.data.state.distances[0].shots = [];
@@ -221,6 +223,7 @@ test('the shots that the server keeps in another order are shown in order when t
 
 test('a failed event load stops entry and does not save the event code', async () => {
     const b = clientContext();
+    b.storage.clearEventCode('client');
     b.run(`_showScreen('code-screen'); currentCode = null; currentLane = null;`);
     b.get('code-input').value = 'EVENT1';
     b.context.api.getEvent = async () => { throw new Error('Network unavailable'); };
@@ -749,4 +752,25 @@ test('the saved state of a participant belongs to its event', () => {
     assert.equal(b.storage.getParticipantState(4, 'EVENTB').distances[0].total_score, 9);
     b.storage.clearAllParticipantStates();
     assert.equal(b.storage.getParticipantState(4, 'EVENTA'), null);
+});
+
+test('the score screen shows the save status of the open participant only', async () => {
+    const b = clientContext();
+    b.get('save-status').textContent = 'Saved on device; waiting to sync';
+    await b.run('openScoreInput(4)');
+    assert.equal(b.get('save-status').textContent, '');
+    b.storage.savePendingResults('EVENT1', 4, 7, 1, 'lane-token', [{ shot_number: 1, score: 8, is_x: false }]);
+    await b.run('openScoreInput(4)');
+    assert.equal(b.get('save-status').textContent, 'Saved on device; waiting to sync');
+});
+
+test('a new shot count of the active distance draws the grid again and keeps the selected shot', async () => {
+    const b = clientContext();
+    await b.run('openScoreInput(4)');
+    b.run(`selectShot(1, 1, { currentTarget: document.querySelector('[data-series="1"][data-shot="1"]') })`);
+    b.data.distances[0].shots_count = 6;
+    await b.run('_reconcile()');
+    assert.equal(b.document.querySelectorAll('.shot-btn').length, 6);
+    assert.equal(b.run('_currentShot.shotNum'), 1);
+    assert.equal(b.document.querySelector('[data-series="1"][data-shot="1"]').classList.contains('selected'), true);
 });

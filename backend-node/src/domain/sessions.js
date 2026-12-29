@@ -75,6 +75,9 @@ export function createSessions({ hasher, throttle, sessionDays, now = Date.now }
   // Check a password with the limits. The attempt counts before the check.
   // The account key has the event code. The failures of one event do not lock another event.
   async function checkPassword(db, role, lane, address, password, stored, message) {
+    // An empty password is never correct. A viewer page sends one to find out if the event
+    // has a password. Thus it is not a failed attempt.
+    if (!password) fail(401, message);
     const id = `${db.code}:${lane}`;
     throttle.reserve(role, id, address);
     let matches;

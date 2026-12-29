@@ -5,18 +5,21 @@ export function detectSeparator(text) {
   return first.split(";").length > first.split(",").length ? ";" : ",";
 }
 
-// Read CSV text into rows of fields. A field in quotes can hold separators, quotes
-// (written twice), and line breaks. A row that has only empty text is skipped.
+// Read CSV text into a list of `{ number, fields }`. A field in quotes can hold separators,
+// quotes (written twice), and line breaks. A row that has only empty fields is skipped, but
+// it counts. Thus `number` is the row number that a spreadsheet program shows.
 // A quote that has no end throws an error with `row`, the number of the row.
 export function parseCsv(text, separator = ",") {
   const rows = [];
-  let quoteRow = 0;
+  let number = 1;
   let row = [];
   let field = "";
   let quoted = false;
   let fieldStart = true;
   const endRow = () => {
-    if (row.length || field) rows.push([...row, field]);
+    const fields = [...row, field];
+    if (fields.some((value) => value.trim())) rows.push({ number, fields });
+    number++;
     row = [];
     field = "";
     fieldStart = true;
@@ -31,7 +34,6 @@ export function parseCsv(text, separator = ",") {
       else field += char;
     } else if (char === '"' && fieldStart) {
       quoted = true;
-      quoteRow = rows.length + 1;
       fieldStart = false;
     } else if (char === separator) {
       row.push(field);
@@ -45,7 +47,7 @@ export function parseCsv(text, separator = ",") {
       fieldStart = false;
     }
   }
-  if (quoted) throw Object.assign(new Error("A quote has no closing quote"), { row: quoteRow });
+  if (quoted) throw Object.assign(new Error("A quote has no closing quote"), { row: number });
   endRow();
   return rows;
 }
