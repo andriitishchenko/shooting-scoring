@@ -1,4 +1,4 @@
-// Tests for the defects of the code review of 2026-11-30 (DOCS/todo.md, "Auto-review backlog").
+// Tests for the defects of the code review of 2026-11-30.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

@@ -28,8 +28,8 @@ that are in the same network.
 
 The full documentation is in the folder `DOCS`. This folder is local and is not
 in git: `DOCS/SETUP.md` (first steps), `DOCS/DOCUMENTATION.md` (user guide),
-`DOCS/SERVER.md` (server settings), `DOCS/API.md` (API), `DOCS/SCORING.md`,
-`DOCS/regression_testing.md`, and `DOCS/todo.md` (backlog).
+`DOCS/SERVER.md` (server settings), `DOCS/API.md` (API), `DOCS/SCORING.md`, and
+`DOCS/regression_testing.md`.
 
 ## Features
 
