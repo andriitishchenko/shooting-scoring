@@ -16,6 +16,6 @@ test('the Ko-fi button opens the support page in a new tab and loads nothing fro
     const link = html.match(/<a\b[^>]*href="https:\/\/ko-fi\.com\/W3R22DEK1W"[^>]*>[\s\S]*?<\/a>/);
     assert.ok(link, 'the Ko-fi link is on the home page');
     assert.match(link[0], /target="_blank" rel="noopener noreferrer"/);
-    assert.match(link[0], /Buy me a coffee/);
+    assert.match(link[0], /<svg\b[\s\S]*<\/svg>\s*Buy me a coffee/, 'the cup icon is before the text');
     assert.doesNotMatch(html, /src="https?:/, 'the Content-Security-Policy blocks outside files');
 });
