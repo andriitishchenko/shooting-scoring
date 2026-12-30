@@ -98,11 +98,11 @@ test("each kind of change sends its message", async (t) => {
   t.after(() => socket.terminate());
   const { code, host } = event;
   await request("POST", `/api/distances/${code}`, { title: "B", shots_count: 3 }, host);
-  await request("PATCH", `/api/distances/${code}/2`, { status: "active" }, host);
+  await request("PATCH", `/api/distances/${code}/2`, { status: "active", fill_missing: 1 }, host);
   await request("POST", `/api/sessions/${code}/lane/9`, {});
   await request("DELETE", `/api/sessions/${code}/lane/9`, undefined, host);
   await request("PATCH", `/api/properties/${code}`, { client_allow_add_participant: false }, host);
-  await request("PATCH", `/api/events/${code}`, { status: "finished" }, host);
+  await request("PATCH", `/api/events/${code}`, { status: "finished", fill_missing: 2 }, host);
   await waitFor(() => messagesOf(socket).length >= 5, "five messages");
   await wait(50);
   assert.deepEqual(messagesOf(socket), [

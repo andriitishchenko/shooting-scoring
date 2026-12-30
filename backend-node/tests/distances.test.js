@@ -127,3 +127,85 @@ test("a distance with scores cannot be deleted", async (t) => {
   assert.equal((await request("DELETE", url("/1"), undefined, host)).status, 403);
   assert.equal((await request("GET", `/api/results/${event.code}/state/1`)).data.distances[0].total_score, 5);
 });
+
+// Two participants on a distance of 6 shots. The first has all shots, the second has two.
+async function incomplete(t) {
+  const ctx = await setup(t);
+  const { request, url, host, event } = ctx;
+  await request("POST", url(), { title: "B", shots_count: 3 }, host);
+  for (const [name, lane_number] of [["Anna", 1], ["Bob", 2]])
+    await request("POST", `/api/participants/${event.code}`, { name, lane_number, shift: "A" }, host);
+  await request("PATCH", `/api/events/${event.code}`, { status: "started" }, host);
+  await request("PATCH", url("/1"), { status: "active" }, host);
+  const { shots_count } = (await request("GET", url())).data[0];
+  const enter = (id, count) =>
+    request("PUT", `/api/results/${event.code}/participant/${id}/distance/1`, {
+      shots: Array.from({ length: count }, (_, i) => ({ shot_number: i + 1, score: 9 })),
+    }, host);
+  await enter(1, shots_count);
+  await enter(2, 2);
+  const detail = async (id, distance = 1) =>
+    (await request("GET", `/api/results/${event.code}/detail/${id}/${distance}`)).data.series.flatMap((s) => s.shots).map((s) => s.score);
+  const statuses = async () => (await request("GET", url())).data.map((d) => d.status);
+  return { ...ctx, shots_count, enter, detail, statuses };
+}
+
+for (const [name, path, body] of [
+  ["the stop of a distance", (ctx) => ctx.url("/1"), { status: "finished" }],
+  ["the start of the next distance", (ctx) => ctx.url("/2"), { status: "active" }],
+  ["the end of the event", (ctx) => `/api/events/${ctx.event.code}`, { status: "finished" }],
+]) {
+  test(`${name} needs an agreement when results are not entered`, async (t) => {
+    const ctx = await incomplete(t);
+    const { request, host, shots_count, detail, statuses } = ctx;
+    const refused = await request("PATCH", path(ctx), body, host);
+    assert.equal(refused.status, 409);
+    assert.equal(refused.data.detail, `Not all results are entered for "Distance 1".\n2A Bob: 2/${shots_count}`);
+    assert.deepEqual(await statuses(), ["active", "pending"]);
+    assert.deepEqual((await detail(2)).slice(0, 3), [9, 9, null]);
+
+    assert.equal((await request("PATCH", path(ctx), { ...body, fill_missing: 1 }, host)).status, 200);
+    assert.equal((await statuses())[0], "finished");
+    assert.deepEqual(await detail(1), Array(shots_count).fill(9));
+    assert.deepEqual(await detail(2), [9, 9, ...Array(shots_count - 2).fill(0)]);
+    assert.deepEqual(await detail(2, 2), [null, null, null]);
+  });
+
+  test(`${name} needs no agreement when all results are entered`, async (t) => {
+    const ctx = await incomplete(t);
+    await ctx.enter(2, ctx.shots_count);
+    assert.equal((await ctx.request("PATCH", path(ctx), body, ctx.host)).status, 200);
+    assert.equal((await ctx.statuses())[0], "finished");
+  });
+}
+
+test("the start of a distance with an agreement does not fill that distance", async (t) => {
+  const { request, url, host, detail } = await incomplete(t);
+  await request("PATCH", url("/2"), { status: "active", fill_missing: 1 }, host);
+  assert.equal((await request("PATCH", url("/2"), { status: "active", fill_missing: 1 }, host)).status, 200);
+  assert.deepEqual(await detail(1, 2), [null, null, null]);
+});
+
+test("the list of missing results has at most ten names", async (t) => {
+  const { request, url, host, event } = await setup(t);
+  for (let lane = 1; lane <= 12; lane++)
+    await request("POST", `/api/participants/${event.code}`, { name: `P${lane}`, lane_number: lane, shift: "A" }, host);
+  await request("PATCH", `/api/events/${event.code}`, { status: "started" }, host);
+  await request("PATCH", url("/1"), { status: "active" }, host);
+  const lines = (await request("PATCH", url("/1"), { status: "finished" }, host)).data.detail.split("\n");
+  assert.equal(lines.length, 12);
+  assert.equal(lines.at(-1), "and 2 more");
+});
+
+test("an agreement for one distance does not fill a different distance", async (t) => {
+  const { request, url, host, event, detail, statuses } = await incomplete(t);
+  await request("POST", url(), { title: "C", shots_count: 3 }, host);
+  // Another admin device closes distance 1 and starts distance 2. The agreement was for distance 1.
+  await request("PATCH", url("/2"), { status: "active", fill_missing: 1 }, host);
+  const next = await request("PATCH", url("/3"), { status: "active", fill_missing: 1 }, host);
+  assert.equal(next.status, 409);
+  assert.match(next.data.detail, /^Not all results are entered for "B"/);
+  assert.equal((await request("PATCH", `/api/events/${event.code}`, { status: "finished", fill_missing: 1 }, host)).status, 409);
+  assert.deepEqual(await statuses(), ["finished", "active", "pending"]);
+  assert.deepEqual(await detail(1, 2), [null, null, null]);
+});

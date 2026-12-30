@@ -111,17 +111,18 @@ test("a lane can write only to a distance that started", async (t) => {
 test("a finished distance accepts a lane replacement while the event runs", async (t) => {
   const { request, event, host, urls, shot, laneSession } = await setup(t);
   await request("POST", `/api/distances/${event.code}`, { title: "B", shots_count: 6 }, host);
-  await request("PATCH", `/api/distances/${event.code}/2`, { status: "active" }, host);
+  await request("PATCH", `/api/distances/${event.code}/2`, { status: "active", fill_missing: 1 }, host);
   assert.equal((await request("GET", `/api/distances/${event.code}`)).data[0].status, "finished");
   assert.equal((await request("PUT", urls.replace, { shots: [shot(1, 7)] }, laneSession)).status, 200);
   const state = (await request("GET", urls.state)).data.distances[0];
-  assert.deepEqual([state.status, state.total_score, state.shots], ["finished", 7, []]);
+  // The late list has one shot. The other five shots keep a score of 0.
+  assert.deepEqual([state.status, state.total_score, state.shots, state.shots_taken], ["finished", 7, [], 6]);
 });
 
 test("after the event finishes, only the host can change a result", async (t) => {
   const { request, event, host, urls, shot, laneSession } = await setup(t);
   await request("PUT", urls.replace, { shots: [shot(1, 5), shot(2, 6)] }, laneSession);
-  await request("PATCH", `/api/events/${event.code}`, { status: "finished" }, host);
+  await request("PATCH", `/api/events/${event.code}`, { status: "finished", fill_missing: 1 }, host);
   const denied = await request("PUT", urls.replace, { shots: [shot(1)] }, laneSession);
   assert.equal(denied.status, 403);
   assert.equal(denied.data.detail, "The event has finished");
@@ -222,7 +223,7 @@ test("the leaderboard shows only distances that started and groups by gender and
   await request("PUT", urls.replace, { shots: [shot(1, 5)] }, laneSession);
   let entry = (await request("GET", urls.board)).data.unknown_unknown[0];
   assert.deepEqual(entry.distance_scores.map((d) => d.distance_id), [1]);
-  await request("PATCH", `/api/distances/${event.code}/2`, { status: "active" }, host);
+  await request("PATCH", `/api/distances/${event.code}/2`, { status: "active", fill_missing: 1 }, host);
   entry = (await request("GET", urls.board)).data.unknown_unknown[0];
   assert.deepEqual(entry.distance_scores.map((d) => [d.distance_id, d.score]), [[1, 5], [2, null]]);
 });
@@ -299,9 +300,9 @@ test("the state counts the shots that were taken, also for a finished distance",
   let state = (await request("GET", urls.state)).data.distances[0];
   assert.deepEqual([state.shots_taken, state.shots.length], [3, 3]);
   await request("POST", `/api/distances/${event.code}`, { title: "B", shots_count: 3 }, host);
-  await request("PATCH", `/api/distances/${event.code}/2`, { status: "active" }, host);
+  await request("PATCH", `/api/distances/${event.code}/2`, { status: "active", fill_missing: 1 }, host);
   state = (await request("GET", urls.state)).data.distances;
-  assert.deepEqual([state[0].status, state[0].shots, state[0].shots_taken], ["finished", [], 3]);
+  assert.deepEqual([state[0].status, state[0].shots, state[0].shots_taken], ["finished", [], 6]);
   assert.deepEqual([state[1].status, state[1].shots_taken], ["active", 0]);
 });
 

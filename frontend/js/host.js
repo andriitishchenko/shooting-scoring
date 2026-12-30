@@ -136,10 +136,11 @@ function _connectWS() {
     wsClient.connect();
     wsClient.on('result_update', () => _scheduleReload(true));
     // Another admin device can add, change, or delete a distance.
-    wsClient.on('refresh', () => _scheduleReload(false, true));
+    // The open results table also depends on the distances and on the status of the event.
+    wsClient.on('refresh', () => _scheduleReload(true, true));
     // Another admin device can start the event or a distance.
-    wsClient.on('event_status', () => _scheduleReload(false, true));
-    wsClient.on('distance_update', () => _scheduleReload(false, true));
+    wsClient.on('event_status', () => _scheduleReload(true, true));
+    wsClient.on('distance_update', () => _scheduleReload(true, true));
     // The host can miss messages while the socket is closed. Load the results too.
     wsClient.on('authenticated', () => _scheduleReload(true, true));
     wsClient.on('session_rejected', _sessionEnded);
@@ -235,10 +236,29 @@ async function startEvent() {
     } catch (err) { alert('Error: ' + err.message); }
 }
 
+// Send a change that closes the active distance. When shots are not entered, the server
+// answers 409 with the names. If the host agrees, the server saves each missing shot as 0.
+// The agreement has the id of the distance that was active before the request. If another
+// admin device started a different distance meanwhile, the server refuses it, and the page asks again.
+// Return false when the host does not agree. Then nothing changes.
+async function _closeDistance(send) {
+    let agreement = {};
+    for (;;) {
+        const active = currentDistances.find(distance => distance.status === 'active')?.id;
+        try { await send(agreement); return true; }
+        catch (err) {
+            if (err.status !== 409) throw err;
+            if (!confirm(`${err.message}\n\nContinue? Each missing shot is saved as 0.`)) return false;
+            agreement = { fill_missing: active };
+            await loadDistances();
+        }
+    }
+}
+
 async function finishEvent() {
     if (!confirm('Finish the competition? This action cannot be undone.')) return;
     try {
-        await api.updateEvent(currentCode, { status: 'finished' });
+        if (!await _closeDistance(fill => api.updateEvent(currentCode, { status: 'finished', ...fill }))) return;
         currentEventData.status = 'finished';
         document.getElementById('finish-btn').classList.add('hidden');
         updateStatusDisplay('finished');
@@ -401,7 +421,7 @@ async function startDistance(distId) {
     if (active) msg += `\n\n⚠️ "${active.title}" will be marked FINISHED.`;
     if (!confirm(msg)) return;
     try {
-        await api.updateDistance(currentCode, distId, { status: 'active' });
+        if (!await _closeDistance(fill => api.updateDistance(currentCode, distId, { status: 'active', ...fill }))) return;
         await loadDistances();
     } catch (err) { alert(err.message); }
 }
@@ -410,7 +430,7 @@ async function stopDistance(distId) {
     const d = currentDistances.find(x => x.id === distId);
     if (!confirm(`Finish "${d ? d.title : distId}"? Cannot be undone.`)) return;
     try {
-        await api.updateDistance(currentCode, distId, { status: 'finished' });
+        if (!await _closeDistance(fill => api.updateDistance(currentCode, distId, { status: 'finished', ...fill }))) return;
         await loadDistances();
     } catch (err) { alert(err.message); }
 }

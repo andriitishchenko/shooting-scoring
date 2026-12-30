@@ -379,3 +379,90 @@ test('the host page shows a distance that another admin device adds, renames, or
     await s.call('DELETE', `/api/distances/${CODE}/${id}`, undefined, s.host);
     await waitFor(() => !/Renamed/.test(list()), 'the deleted distance goes away');
 });
+
+test('the host sees who has no results before a distance closes, and the missing shots become 0', async t => {
+    const s = await stack(t);
+    const b = s.makeHost();
+    await s.start();
+    b.storage.saveEventCode('CNTR01', 'host');
+    b.storage.saveHostSession(s.host);
+    b.run("currentCode = 'CNTR01'");
+    await b.run('loadEventData()');
+    const next = (await s.call('POST', '/api/distances/CNTR01', { title: 'Second' }, s.host)).data.id;
+    await b.run('loadDistances()');
+    const questions = [];
+    let agree = false;
+    b.context.confirm = text => { questions.push(text); return /Not all results/.test(text) ? agree : true; };
+    const statuses = async () => (await s.call('GET', '/api/distances/CNTR01')).data.map(d => d.status);
+
+    for (const action of [`stopDistance(${s.distance})`, `startDistance(${next})`, 'finishEvent()']) {
+        questions.length = 0;
+        await b.run(action);
+        assert.equal(questions.length, 2, action);
+        assert.match(questions[1], /Not all results are entered for "Distance 1"\.\n1A Archer: 0\/6/);
+        assert.match(questions[1], /Each missing shot is saved as 0/);
+        assert.deepEqual(await statuses(), ['active', 'pending'], action);
+    }
+    assert.equal(b.run('currentEventData.status'), 'started');
+    assert.deepEqual([...b.alerts], []);
+
+    agree = true;
+    await b.run(`startDistance(${next})`);
+    assert.deepEqual(await statuses(), ['finished', 'active']);
+    const state = await s.state();
+    assert.deepEqual([state.total_score, state.shots_taken], [0, 6]);
+});
+
+test('the open results table of the host follows the start and the stop of a distance', async t => {
+    const s = await stack(t);
+    const b = s.makeHost();
+    await s.call('PATCH', '/api/events/CNTR01', { status: 'started' }, s.host);
+    b.storage.saveEventCode('CNTR01', 'host');
+    b.storage.saveHostSession(s.host);
+    b.run("currentCode = 'CNTR01'");
+    b.get('tab-results').className = 'tab-content active';
+    b.run('loadAdminPanel()');
+    const table = () => b.get('results-container').innerHTML;
+    await waitFor(() => b.run('wsClient.authenticated') && /Archer/.test(table()), 'results shown');
+    await wait(400);
+    assert.doesNotMatch(table(), /dist-score-link/);
+    await b.run(`startDistance(${s.distance})`);
+    await waitFor(() => /dist-score-link score-empty/.test(table()), 'cell can be opened');
+    await b.run(`stopDistance(${s.distance})`);
+    await waitFor(() => /class="dist-score-link"[^>]*>0</.test(table()), 'zero shown');
+});
+
+test('the host is asked again when another admin starts a different distance during the warning', async t => {
+    const s = await stack(t);
+    const b = s.makeHost();
+    await s.start();
+    b.storage.saveEventCode('CNTR01', 'host');
+    b.storage.saveHostSession(s.host);
+    b.run("currentCode = 'CNTR01'");
+    const add = async title => (await s.call('POST', '/api/distances/CNTR01', { title }, s.host)).data.id;
+    const second = await add('Second'), third = await add('Third');
+    await b.run('loadEventData()');
+    // After the first answer, the other device closes distance 1 and starts "Second".
+    const send = b.run('api').updateDistance.bind(b.run('api'));
+    let other = true;
+    b.run('api').updateDistance = async (...args) => {
+        try { return await send(...args); }
+        catch (error) {
+            if (other) await s.call('PATCH', `/api/distances/CNTR01/${second}`, { status: 'active', fill_missing: s.distance }, s.host);
+            other = false;
+            throw error;
+        }
+    };
+    const warnings = [];
+    b.context.confirm = text => {
+        if (!/Not all results/.test(text)) return true;
+        warnings.push(/"(.*)"/.exec(text)[1]);
+        return warnings.length < 2; // Agree to the first warning only.
+    };
+    await b.run(`startDistance(${third})`);
+    assert.deepEqual(warnings, ['Distance 1', 'Second']);
+    const list = (await s.call('GET', '/api/distances/CNTR01')).data.map(d => d.status);
+    assert.deepEqual(list, ['finished', 'active', 'pending']);
+    const state = (await s.call('GET', `/api/results/CNTR01/state/${s.participant}`, undefined, s.host)).data.distances;
+    assert.deepEqual(state.map(d => d.shots_taken), [6, 0, 0]);
+});

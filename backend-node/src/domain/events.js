@@ -1,4 +1,5 @@
 import { fail } from "../errors.js";
+import { closeDistance } from "./closing.js";
 import { hashToken, newToken, randomCode } from "../security/passwords.js";
 
 const now = () => new Date().toISOString();
@@ -56,7 +57,8 @@ export function updateEvent(db, update) {
         if (update.status === "started") db.run("UPDATE event SET started_at = ? WHERE id = 1", now());
         if (update.status === "finished") {
           db.run("UPDATE event SET finished_at = ? WHERE id = 1", now());
-          db.run("UPDATE distances SET status = 'finished' WHERE status = 'active'");
+          for (const distance of db.all("SELECT id, title, shots_count FROM distances WHERE status = 'active'"))
+            closeDistance(db, distance, update.fill_missing);
         }
       }
       db.notify({ type: "event_status", status: update.status });

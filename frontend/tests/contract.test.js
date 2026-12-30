@@ -121,7 +121,7 @@ test('the host can correct results after the event finishes, but the lane cannot
     await openScoring(s, b);
     b.run('inputScore(9)');
     await waitFor(async () => (await s.state()).shots.length === 1, 'shot stored');
-    await s.call('PATCH', `/api/events/${CODE}`, { status: 'finished' }, s.host);
+    await s.call('PATCH', `/api/events/${CODE}`, { status: 'finished', fill_missing: s.distance }, s.host);
     const lane = b.storage.getLaneSession(1);
     const edit = `api.replaceDistanceResults('${CODE}', ${s.participant}, ${s.distance}, [{ shot_number: 1, score: 7, is_x: false }], `;
     const denied = await b.run(edit + `'${lane}')`).then(() => null, error => error);
@@ -140,11 +140,11 @@ test('scores typed offline are archived for download when the event finished mea
     s.control.down = true;
     b.run('inputScore(9)');
     await waitFor(() => b.get('save-status').textContent === 'Saved on device; waiting to sync', 'offline status shown');
-    await s.call('PATCH', `/api/events/${CODE}`, { status: 'finished' }, s.host);
+    await s.call('PATCH', `/api/events/${CODE}`, { status: 'finished', fill_missing: s.distance }, s.host);
     s.control.down = false;
     await b.run('_reconcile()');
     assert.equal(b.visible(), 'participants-screen');
-    assert.equal((await s.state()).shots.length, 0);
+    assert.equal((await s.state()).total_score, 0);
     assert.equal(b.run("AppStorage.getPendingResults('CNTR01', 1).length"), 0);
     const recovered = b.run('AppStorage.getRecoveryResults()');
     assert.equal(recovered.length, 1);
@@ -160,9 +160,9 @@ for (const [name, scores] of [['saved scores', [9, 8]], ['no scores', []]]) {
         await openScoring(s, b);
         for (const score of scores) b.run(`inputScore(${score})`);
         if (scores.length) await waitFor(() => b.get('save-status').textContent === 'Saved', 'scores saved');
-        await s.call('PATCH', `/api/events/${CODE}`, { status: 'finished' }, s.host);
+        await s.call('PATCH', `/api/events/${CODE}`, { status: 'finished', fill_missing: s.distance }, s.host);
         await waitFor(() => b.visible() === 'participants-screen', 'score screen closed');
-        assert.equal((await s.state()).total_score, scores.length ? 17 : null);
+        assert.equal((await s.state()).total_score, scores.length ? 17 : 0);
         assert.equal(b.run('AppStorage.getRecoveryResults().length'), 0);
         assert.equal(b.run("AppStorage.getPendingResults('CNTR01', 1).length"), 0);
         assert.doesNotMatch(b.get('client-notice').textContent, /before some scores were sent/);
@@ -375,13 +375,30 @@ for (const [name, own, server] of [
         b.run('wsClient.disconnect()');
         await saveOnServer(s, server);
         const next = (await s.call('POST', `/api/distances/${CODE}`, { title: 'Second' }, s.host)).data.id;
-        assert.equal((await s.call('PATCH', `/api/distances/${CODE}/${next}`, { status: 'active' }, s.host)).status, 200);
+        assert.equal((await s.call('PATCH', `/api/distances/${CODE}/${next}`, { status: 'active', fill_missing: s.distance }, s.host)).status, 200);
         s.control.down = false;
         await b.run('_reconcile()');
         assert.equal(b.run('currentDistanceId'), next);
-        assert.deepEqual(await savedShots(s), server);
+        assert.deepEqual(await savedShots(s), [...server, 0, 0, 0, 0, 0].slice(0, 6));
     });
 }
+
+test('late scores of a lane replace the zeros of a closed distance, and the other shots stay 0', async t => {
+    const s = await stack(t);
+    const b = s.makeClient();
+    await openScoring(s, b);
+    s.control.down = true;
+    b.run('wsClient.disconnect()');
+    b.run('inputScore(9)');
+    b.run('inputScore(8)');
+    await waitFor(() => b.get('save-status').textContent === 'Saved on device; waiting to sync', 'offline status shown');
+    assert.equal((await s.call('PATCH', `/api/distances/${CODE}/${s.distance}`, { status: 'finished', fill_missing: s.distance }, s.host)).status, 200);
+    assert.deepEqual(await savedShots(s), [0, 0, 0, 0, 0, 0]);
+    s.control.down = false;
+    await b.run('_reconcile()');
+    assert.deepEqual(await savedShots(s), [9, 8, 0, 0, 0, 0]);
+    assert.equal(b.storage.getPendingResults(CODE, 1).length, 0);
+});
 
 test('the "Back" button without a connection makes no unsent scores when nothing changed', async t => {
     const s = await stack(t);

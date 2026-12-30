@@ -34,6 +34,8 @@ const EventCreate = shape({
 const EventUpdate = shape({
   status: optional(oneOf("created", "started", "finished")),
   shots_count: optional(shotsCount),
+  // The id of the distance that closes. The host agrees that each missing shot of it gets a score of 0.
+  fill_missing: optional(integer({ min: 1 })),
 });
 // Without `shots_count`, a new distance gets the shot count of the event.
 const DistanceCreate = shape({ title: text({ min: 1, max: 60 }), shots_count: optional(shotsCount) });
@@ -41,6 +43,8 @@ const DistanceUpdate = shape({
   title: optionalText(60),
   shots_count: optional(shotsCount),
   status: optional(oneOf("pending", "active", "finished")),
+  // The id of the distance that closes. The host agrees that each missing shot of it gets a score of 0.
+  fill_missing: optional(integer({ min: 1 })),
 });
 // The leaderboard groups by gender and shooting type, so these values are lowercase.
 const category = (max) => {

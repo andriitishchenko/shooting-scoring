@@ -1,4 +1,5 @@
 import { fail } from "../errors.js";
+import { fillMissing } from "./closing.js";
 import { eventStatus } from "./events.js";
 
 const SERIES = 3;
@@ -83,6 +84,8 @@ export function replaceResults(db, auth, token, participantId, distanceId, shots
     if (shots.some((s) => s.shot_number > distance.shots_count))
       fail(422, "Shot number exceeds the distance limit");
     write(db, participantId, distance, shots, true);
+    // A late list of a lane can be incomplete. The host agreed to a score of 0 for the other shots.
+    if (!host && distance.status === "finished") fillMissing(db, distance, participantId);
     broadcast(db, participantId);
     return { message: "Results replaced", count: shots.length };
   });

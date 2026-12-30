@@ -1,4 +1,5 @@
 import { fail } from "../errors.js";
+import { closeDistance } from "./closing.js";
 import { eventStatus } from "./events.js";
 
 const COLUMNS = "id, title, shots_count, sort_order, status";
@@ -37,13 +38,14 @@ export function updateDistance(db, id, update) {
     if (update.status === "active") {
       if (eventState === "created") fail(403, "Start the event first");
       if (distance.status === "finished") fail(403, "Finished distance cannot be reactivated");
-      db.run("UPDATE distances SET status = 'finished' WHERE status = 'active' AND id != ?", id);
+      for (const other of db.all(`SELECT ${COLUMNS} FROM distances WHERE status = 'active' AND id != ?`, id))
+        closeDistance(db, other, update.fill_missing);
       db.run("UPDATE distances SET status = 'active' WHERE id = ?", id);
     } else if (update.status === "pending" && distance.status !== "pending") {
       fail(403, "Started distances cannot return to pending");
     } else if (update.status === "finished" && distance.status !== "finished") {
       if (distance.status !== "active") fail(403, "Only active distance can be finished");
-      db.run("UPDATE distances SET status = 'finished' WHERE id = ?", id);
+      closeDistance(db, distance, update.fill_missing);
     }
     for (const [key, noun] of [["title", "title"], ["shots_count", "shots"]]) {
       if (update[key] === null) continue;
