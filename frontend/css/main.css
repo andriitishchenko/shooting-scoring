@@ -136,6 +136,51 @@ h3 {
     color: white;
 }
 
+/* Home page header: the title and the Ko-fi link */
+.home-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+    margin-bottom: var(--spacing-lg);
+}
+
+.home-header h1 {
+    margin-bottom: 0;
+}
+
+.kofi-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    min-height: 48px;
+    padding: var(--spacing-sm) var(--spacing-lg);
+    font-weight: 600;
+    color: white;
+    background: #D1400F;
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+    transition: all 0.2s ease;
+}
+
+.kofi-btn:hover {
+    background: #B5360B;
+}
+
+.kofi-btn:active {
+    transform: scale(0.98);
+    box-shadow: none;
+}
+
+/* On a phone, the Ko-fi link is as wide as the role buttons */
+@media (max-width: 640px) {
+    .kofi-btn {
+        width: 100%;
+        justify-content: center;
+    }
+}
+
 /* A phone browser needs this to let the user type in a field */
 input, textarea {
     -webkit-user-select: text;

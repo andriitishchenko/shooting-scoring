@@ -11,3 +11,11 @@ test('the Scoring button opens the separate Scoring service', () => {
     assert.ok(link, 'the Scoring link is on the home page');
     assert.equal(link[1], 'https://sf.dmn.quest');
 });
+
+test('the Ko-fi button opens the support page in a new tab and loads nothing from Ko-fi', () => {
+    const link = html.match(/<a\b[^>]*href="https:\/\/ko-fi\.com\/W3R22DEK1W"[^>]*>[\s\S]*?<\/a>/);
+    assert.ok(link, 'the Ko-fi link is on the home page');
+    assert.match(link[0], /target="_blank" rel="noopener noreferrer"/);
+    assert.match(link[0], /Buy me a coffee/);
+    assert.doesNotMatch(html, /src="https?:/, 'the Content-Security-Policy blocks outside files');
+});
