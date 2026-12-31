@@ -12,6 +12,7 @@
         LANE_COUNT: 28,
         SERIES_SIZE: 3,
         REQUEST_TIMEOUT_MS: 15000,
-        RESET_POLL_MS: 3000
+        RESET_POLL_MS: 3000,
+        SYNC_RETRY_MS: 5000
     };
 })();

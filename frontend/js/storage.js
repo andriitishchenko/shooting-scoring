@@ -25,10 +25,28 @@ class AppStorage {
     static getEventCode(role = 'host')          { return this.get(`${role}_code`); }
     static clearEventCode(role = 'host')        { this.remove(`${role}_code`); }
 
-    // ── Host session ────────────────────────────────────────────────────────
-    static saveHostSession(sessionId)   { this.set('host_session_id', sessionId); }
-    static getHostSession()             { return this.get('host_session_id'); }
-    static clearHostSession()           { this.remove('host_session_id'); }
+    // ── Host session and viewer session ─────────────────────────────────────
+    // The key has the event code. Two tabs of one browser can show two events. The
+    // default code is the code that the last tab saved, so a page gives its own code.
+    static _saveSession(role, sessionId, code) {
+        this.set(`${role}_session_${code}`, sessionId);
+        this.remove(`${role}_session_id`);
+    }
+    static _getSession(role, code) {
+        const sid = this.get(`${role}_session_${code}`);
+        // An older version kept one session for each role, without the code.
+        return sid ?? (code === this.getEventCode(role) ? this.get(`${role}_session_id`) : null);
+    }
+    static _clearSession(role, code) {
+        this.remove(`${role}_session_${code}`);
+        if (code === this.getEventCode(role)) this.remove(`${role}_session_id`);
+    }
+    static saveHostSession(sessionId, code = this.getEventCode('host')) { this._saveSession('host', sessionId, code); }
+    static getHostSession(code = this.getEventCode('host'))             { return this._getSession('host', code); }
+    static clearHostSession(code = this.getEventCode('host'))           { this._clearSession('host', code); }
+    static saveViewerSession(sessionId, code = this.getEventCode('viewer')) { this._saveSession('viewer', sessionId, code); }
+    static getViewerSession(code = this.getEventCode('viewer'))             { return this._getSession('viewer', code); }
+    static clearViewerSession(code = this.getEventCode('viewer'))           { this._clearSession('viewer', code); }
 
     // ── Host password (shown in the header) ────────────────────────────────
     // The password stays only in this tab (sessionStorage). It goes away when the
@@ -50,11 +68,6 @@ class AppStorage {
         this.remove('host_password');
         try { sessionStorage.removeItem('host_password'); } catch (e) { /* nothing to remove */ }
     }
-
-    // ── Viewer session ──────────────────────────────────────────────────────
-    static saveViewerSession(sessionId) { this.set('viewer_session_id', sessionId); }
-    static getViewerSession()           { return this.get('viewer_session_id'); }
-    static clearViewerSession()         { this.remove('viewer_session_id'); }
 
     // ── Practice list (the practice page works without a server) ───────────
     // The saved list is `{ shots, results: [{ shot, score, is_x }] }`. Return null
@@ -130,21 +143,29 @@ class AppStorage {
     static saveParticipantState(pid, state, code) { this.set(this._stateKey(pid, code), state); }
     static getParticipantState(pid, code)         { return this.get(this._stateKey(pid, code)); }
     static _pendingResultKey(code, pid, did) { return `pending_results_${code}_${pid}_${did}`; }
+    // When the storage of the device is full, the newest unsent shots stay in memory. The
+    // page sends them, and not the older record of the storage. They go away with the page.
+    static _pendingInMemory = new Map();
     static savePendingResults(code, pid, did, lane, sessionId, shots) {
-        const saved = this.set(this._pendingResultKey(code, pid, did), {
+        const key = this._pendingResultKey(code, pid, did);
+        const record = {
             code, participant_id: pid, distance_id: did, lane_number: lane,
             session_id: sessionId, shots
-        });
+        };
+        const saved = this.set(key, record);
+        if (saved) this._pendingInMemory.delete(key);
+        else this._pendingInMemory.set(key, record);
         if (!saved) throw new Error('Could not save scores on this device. Free browser storage and try again.');
     }
     static getPendingResults(code, lane) {
         try {
             const prefix = `pending_results_${code}_`;
             const rows = [];
-            for (let i = 0; i < localStorage.length; i++) {
-                const key = localStorage.key(i);
+            const keys = new Set(this._pendingInMemory.keys());
+            for (let i = 0; i < localStorage.length; i++) keys.add(localStorage.key(i));
+            for (const key of keys) {
                 if (!key?.startsWith(prefix)) continue;
-                const value = this.get(key);
+                const value = this._pendingInMemory.get(key) ?? this.get(key);
                 if (value && (lane === undefined || value.lane_number === lane)) rows.push(value);
             }
             return rows;
@@ -154,10 +175,13 @@ class AppStorage {
         }
     }
     static getPendingResult(code, pid, did) {
-        return this.get(this._pendingResultKey(code, pid, did));
+        const key = this._pendingResultKey(code, pid, did);
+        return this._pendingInMemory.get(key) ?? this.get(key);
     }
     static clearPendingResults(code, pid, did) {
-        this.remove(this._pendingResultKey(code, pid, did));
+        const key = this._pendingResultKey(code, pid, did);
+        this._pendingInMemory.delete(key);
+        this.remove(key);
     }
     static archivePendingResults(record, reason = 'session_changed') {
         const prefix = `recovery_results_${record.code}_${record.participant_id}_${record.distance_id}_`;

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createPasswordHasher, hashToken, newToken, randomCode } from "../src/security/passwords.js";
 import { createLoginThrottle, createRateLimiter } from "../src/security/throttle.js";
 import { HttpError } from "../src/errors.js";
+import { startApp } from "./helpers.js";
 
 const hasher = createPasswordHasher({ cost: 10 });
 
@@ -77,10 +78,10 @@ test("the throttle locks an account after ten failed attempts and unlocks after 
   throttle.reserve("host", "-", "1.1.1.1");
 });
 
-test("the throttle gives back an attempt for a correct password", () => {
+test("the throttle gives back an attempt for a correct password", async () => {
   const throttle = createLoginThrottle();
   for (let i = 0; i < 9; i++) throttle.reserve("lane", "3", "a");
-  throttle.succeed("lane", "3", "a");
+  (await throttle.begin("lane", "3", "a"))("correct");
   for (let i = 0; i < 9; i++) throttle.reserve("lane", "3", "a");
 });
 
@@ -128,14 +129,12 @@ test("a rate limiter with no maximum allows everything", () => {
   for (let i = 0; i < 100; i++) limiter.take("a")();
 });
 
-test("the throttle can give an attempt back without clearing the failures", () => {
+test("the throttle can give an attempt back without clearing the failures", async () => {
   const throttle = createLoginThrottle();
   for (let i = 0; i < 5; i++) throttle.reserve("host", "-", "a");
-  throttle.reserve("host", "-", "a");
-  throttle.release("host", "-", "a");
+  (await throttle.begin("host", "-", "a"))("not checked");
   for (let i = 0; i < 4; i++) throttle.reserve("host", "-", "a");
   throws429(() => { for (let i = 0; i < 2; i++) throttle.reserve("host", "-", "a"); });
-  throttle.release("lane", "9", "unknown");
 });
 
 test("the hasher refuses new work when too many tasks wait", async () => {
@@ -148,21 +147,56 @@ test("the hasher refuses new work when too many tasks wait", async () => {
   assert.match(await limited.hash("after"), /^scrypt\$12\$/);
 });
 
-test("a correct password on the last attempt does not lock the address", () => {
-  for (const refund of ["succeed", "release"]) {
+test("a correct password on the last attempt does not lock the address", async () => {
+  for (const result of ["correct", "not checked"]) {
     const throttle = createLoginThrottle({ addressLimit: 5 });
     for (let i = 0; i < 4; i++) throttle.reserve("lane", String(i), "a");
-    throttle.reserve("host", "-", "a");
-    throttle[refund]("host", "-", "a");
+    (await throttle.begin("host", "-", "a"))(result);
     throttle.reserve("host", "-", "a"); // This attempt fails. The address has 5 failures now.
     throws429(() => throttle.reserve("viewer", "-", "a"));
   }
 });
 
-test("an attempt that is given back does not lock the account", () => {
+test("an attempt that is given back does not lock the account", async () => {
   const throttle = createLoginThrottle();
-  for (let i = 0; i < 10; i++) throttle.reserve("host", "-", "a");
-  throttle.release("host", "-", "a");
+  for (let i = 0; i < 9; i++) throttle.reserve("host", "-", "a");
+  (await throttle.begin("host", "-", "a"))("not checked");
   throttle.reserve("host", "-", "a");
   throws429(() => throttle.reserve("host", "-", "a"));
+});
+
+test("a login waits for the checks that still run, and only real failures start the lock", async () => {
+  const throttle = createLoginThrottle();
+  const open = await Promise.all(Array.from({ length: 10 }, () => throttle.begin("viewer", "-", "a")));
+  let started = 0;
+  const waiting = Array.from({ length: 5 }, () => throttle.begin("viewer", "-", "a").then((finish) => (started++, finish)));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(started, 0, "The limit is reached. The next logins wait.");
+  for (const finish of open) finish("correct");
+  for (const finish of await Promise.all(waiting)) finish("correct");
+  // Wrong passwords: the waiting logins get the lock and do not start a check.
+  const wrong = await Promise.all(Array.from({ length: 10 }, () => throttle.begin("viewer", "-", "a")));
+  const late = throttle.begin("viewer", "-", "a");
+  for (const finish of wrong) finish("wrong");
+  await assert.rejects(late, (error) => error.status === 429 && Number(error.headers["Retry-After"]) === 900);
+});
+
+test("a check that did not run gives the attempt back, and the number of waiting logins has a limit", async () => {
+  const throttle = createLoginThrottle();
+  for (let i = 0; i < 9; i++) (await throttle.begin("host", "-", "a"))("wrong");
+  (await throttle.begin("host", "-", "a"))("not checked");
+  const last = await throttle.begin("host", "-", "a");
+  const results = Promise.allSettled(Array.from({ length: 101 }, () => throttle.begin("host", "-", "a")));
+  last("wrong");
+  const statuses = (await results).map((r) => r.reason?.status);
+  assert.equal(statuses.filter((s) => s === 503).length, 1);
+  assert.equal(statuses.filter((s) => s === 429).length, 100);
+});
+
+test("15 correct logins at the same time from one address are all successful", async (t) => {
+  const { request, createEvent } = await startApp(t, { passwordCost: 14 }); // Slow checks run at the same time.
+  const { code, host } = await createEvent();
+  await request("PATCH", `/api/properties/${code}`, { viewer_password: "made-up-viewer-1" }, host);
+  const answers = await Promise.all(Array.from({ length: 15 }, () => request("POST", `/api/sessions/${code}/viewer`, { password: "made-up-viewer-1" })));
+  assert.deepEqual(answers.map((a) => a.status), Array(15).fill(200));
 });

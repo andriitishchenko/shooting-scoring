@@ -12,7 +12,7 @@ test('the API methods for a reset use the right paths, bodies, and sessions', as
     const b = browserContext();
     b.context.fetch = async (url, options) => { calls.push({ url, method: options.method, body: options.body, session: options.headers['X-Session-Id'] }); return new Response('{}'); };
     b.load('api.js');
-    b.storage.saveHostSession('host-token');
+    b.storage.saveHostSession('host-token', 'ABC123');
     await b.run(`api.requestLaneReset('ABC123', 4)`);
     await b.run(`api.laneResetStatus('ABC123', 4, 'secret id')`);
     await b.run(`api.approveLaneReset('ABC123', 4)`);

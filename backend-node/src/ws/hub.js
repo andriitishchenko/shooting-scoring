@@ -31,12 +31,14 @@ export function createHub({ log }) {
     // Send a message to the clients of an event. With `audience.lane`, a lane
     // session gets the message only for its own lane. Any person can open a lane,
     // so a lane must not see the data of the other lanes (see `requireReader`).
+    // With `audience.role`, only the sessions of that role get the message.
     publish(code, message, audience = null) {
       const room = rooms.get(code);
       if (!room) return;
       const payload = JSON.stringify(message);
       for (const { socket, role, lane } of room) {
         if (socket.readyState !== WebSocket.OPEN) continue;
+        if (audience?.role !== undefined && role !== audience.role) continue;
         if (audience?.lane !== undefined && role === "lane" && lane !== audience.lane) continue;
         // A slow client must not make the server keep a large queue.
         if (socket.bufferedAmount > MAX_BUFFERED) socket.terminate();

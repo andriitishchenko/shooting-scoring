@@ -103,11 +103,12 @@ test("each kind of change sends its message", async (t) => {
   await request("DELETE", `/api/sessions/${code}/lane/9`, undefined, host);
   await request("PATCH", `/api/properties/${code}`, { client_allow_add_participant: false }, host);
   await request("PATCH", `/api/events/${code}`, { status: "finished", fill_missing: 2 }, host);
-  await waitFor(() => messagesOf(socket).length >= 5, "five messages");
+  await waitFor(() => messagesOf(socket).length >= 6, "six messages");
   await wait(50);
   assert.deepEqual(messagesOf(socket), [
     { type: "refresh" },
     { type: "distance_update", distance_id: 2, status: "active" },
+    { type: "lane_created", lane_number: 9 },
     { type: "lane_session_reset", lane_number: 9 },
     { type: "refresh" },
     { type: "event_status", status: "finished" },
@@ -317,4 +318,16 @@ test("a lane socket gets the result updates of its own lane only", async (t) => 
   await wait(50);
   assert.deepEqual(updates(host).map((m) => m.participant_id), [other, own]);
   assert.deepEqual(updates(lane), [{ type: "result_update", participant_id: own, total_score: 9 }]);
+});
+
+test("a new lane tells only the host, without the password", async (t) => {
+  const { base, event, lane, request } = await runningEvent(t);
+  const viewer = (await request("POST", `/api/sessions/${event.code}/viewer`, {})).data.session_id;
+  const sockets = await Promise.all([event.host, lane.session_id, viewer].map((session) => connectSocket(base, event.code, session)));
+  t.after(() => sockets.forEach((s) => s.terminate()));
+  await request("POST", `/api/sessions/${event.code}/lane/9`, {});
+  await request("POST", `/api/sessions/${event.code}/lane/9`, {}); // The lane exists now. This request sends no message.
+  await waitFor(() => messagesOf(sockets[0]).length, "the message for the host");
+  await wait(50);
+  assert.deepEqual(sockets.map(messagesOf), [[{ type: "lane_created", lane_number: 9 }], [], []]);
 });

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { startApp } from "./helpers.js";
+import { startApp, waitFor } from "./helpers.js";
 
 test("an event file without data is removed and the code can be created again", async (t) => {
   const { request, dataDir } = await startApp(t);
@@ -145,9 +145,10 @@ test("a lane login does not get a session when the lane was reset during the pas
   // The password check waits until the test lets it go. Meanwhile the lane gets a new password.
   let release;
   const hasher = { verify: () => new Promise((resolve) => (release = () => resolve(true))), hash: async () => "x" };
-  const throttle = { reserve() {}, release() {}, succeed() {} };
+  const throttle = { begin: async () => () => {} };
   const sessions = createSessions({ hasher, throttle, sessionDays: 1 });
   const login = sessions.loginLane(db, 1, { password: first.password }, "127.0.0.1");
+  await waitFor(() => release, "the password check runs");
   db.tx(() => sessions.recreateLane(db, 1, "NEWPWD", "scrypt$1$2$3"));
   release();
   await assert.rejects(login, (error) => error.status === 409);

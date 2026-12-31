@@ -93,7 +93,7 @@ class APIClient {
     }
 
     async updateEvent(code, data) {
-        const sid = AppStorage.getHostSession();
+        const sid = AppStorage.getHostSession(code);
         return this.request(`/events/${encodeURIComponent(code)}`, {
             method: 'PATCH',
             body: JSON.stringify(data),
@@ -107,7 +107,7 @@ class APIClient {
     }
 
     async addDistance(code, dist) {
-        const sid = AppStorage.getHostSession();
+        const sid = AppStorage.getHostSession(code);
         return this.request(`/distances/${encodeURIComponent(code)}`, {
             method: 'POST',
             body: JSON.stringify(dist),
@@ -116,7 +116,7 @@ class APIClient {
     }
 
     async updateDistance(code, distanceId, data) {
-        const sid = AppStorage.getHostSession();
+        const sid = AppStorage.getHostSession(code);
         return this.request(`/distances/${encodeURIComponent(code)}/${distanceId}`, {
             method: 'PATCH',
             body: JSON.stringify(data),
@@ -125,7 +125,7 @@ class APIClient {
     }
 
     async deleteDistance(code, distanceId) {
-        const sid = AppStorage.getHostSession();
+        const sid = AppStorage.getHostSession(code);
         return this.request(`/distances/${encodeURIComponent(code)}/${distanceId}`, {
             method: 'DELETE',
             headers: this._sessionHeader(sid)
@@ -134,7 +134,7 @@ class APIClient {
 
     // ── Participants ─────────────────────────────────────────────────────────
     async addParticipant(code, participant, laneSessionId = null) {
-        const sid = laneSessionId || AppStorage.getHostSession();
+        const sid = laneSessionId || AppStorage.getHostSession(code);
         return this.request(`/participants/${encodeURIComponent(code)}`, {
             method: 'POST',
             body: JSON.stringify(participant),
@@ -150,7 +150,7 @@ class APIClient {
     }
 
     async updateParticipant(code, participantId, participant) {
-        const sid = AppStorage.getHostSession();
+        const sid = AppStorage.getHostSession(code);
         return this.request(`/participants/${encodeURIComponent(code)}/${participantId}`, {
             method: 'PUT',
             body: JSON.stringify(participant),
@@ -159,7 +159,7 @@ class APIClient {
     }
 
     async deleteParticipant(code, participantId) {
-        const sid = AppStorage.getHostSession();
+        const sid = AppStorage.getHostSession(code);
         return this.request(`/participants/${encodeURIComponent(code)}/${participantId}`, {
             method: 'DELETE',
             headers: this._sessionHeader(sid)
@@ -202,7 +202,7 @@ class APIClient {
     }
 
     async deleteParticipantResults(code, participantId) {
-        const sid = AppStorage.getHostSession();
+        const sid = AppStorage.getHostSession(code);
         return this.request(`/results/${encodeURIComponent(code)}/${participantId}`, {
             method: 'DELETE',
             headers: this._sessionHeader(sid)
@@ -211,14 +211,14 @@ class APIClient {
 
     // ── Properties ───────────────────────────────────────────────────────────
     async getProperties(code) {
-        const sid = AppStorage.getHostSession();
+        const sid = AppStorage.getHostSession(code);
         return this.request(`/properties/${encodeURIComponent(code)}`, {
             headers: this._sessionHeader(sid)
         });
     }
 
     async updateProperties(code, data) {
-        const sid = AppStorage.getHostSession();
+        const sid = AppStorage.getHostSession(code);
         return this.request(`/properties/${encodeURIComponent(code)}`, {
             method: 'PATCH',
             body: JSON.stringify(data),
@@ -263,7 +263,7 @@ class APIClient {
 
     // End the sessions of all viewer screens of the event.
     async endViewerSessions(code) {
-        const sid = AppStorage.getHostSession();
+        const sid = AppStorage.getHostSession(code);
         return this.request(`/sessions/${encodeURIComponent(code)}/viewers`, {
             method: 'DELETE',
             headers: this._sessionHeader(sid)
@@ -281,7 +281,7 @@ class APIClient {
     }
 
     async resetLaneSession(code, laneNumber) {
-        const sid = AppStorage.getHostSession();
+        const sid = AppStorage.getHostSession(code);
         return this.request(`/sessions/${encodeURIComponent(code)}/lane/${laneNumber}`, {
             method: 'DELETE',
             headers: this._sessionHeader(sid)
@@ -303,7 +303,7 @@ class APIClient {
     }
 
     async approveLaneReset(code, laneNumber, checkCode = null) {
-        const sid = AppStorage.getHostSession();
+        const sid = AppStorage.getHostSession(code);
         return this.request(`/sessions/${encodeURIComponent(code)}/lane/${laneNumber}/reset-request/approve`, {
             method: 'POST',
             body: JSON.stringify(checkCode ? { check_code: checkCode } : {}),
@@ -312,7 +312,7 @@ class APIClient {
     }
 
     async denyLaneReset(code, laneNumber) {
-        const sid = AppStorage.getHostSession();
+        const sid = AppStorage.getHostSession(code);
         return this.request(`/sessions/${encodeURIComponent(code)}/lane/${laneNumber}/reset-request/deny`, {
             method: 'POST',
             body: JSON.stringify({}),
@@ -322,7 +322,7 @@ class APIClient {
 
     // ── Additional session helpers ────────────────────────────────────────────
     async listLaneSessions(code) {
-        const sid = AppStorage.getHostSession();
+        const sid = AppStorage.getHostSession(code);
         return this.request(`/sessions/${encodeURIComponent(code)}/lanes`, {
             headers: this._sessionHeader(sid)
         });
@@ -330,7 +330,7 @@ class APIClient {
 
     // ── Bulk CSV import ───────────────────────────────────────────────────────
     async importParticipantsCSV(code, csvContent) {
-        const sid = AppStorage.getHostSession();
+        const sid = AppStorage.getHostSession(code);
         return this.request(`/participants/${encodeURIComponent(code)}/import`, {
             method: 'POST',
             body: JSON.stringify({ csv_content: csvContent }),

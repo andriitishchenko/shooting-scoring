@@ -79,16 +79,16 @@ export function createSessions({ hasher, throttle, sessionDays, now = Date.now }
     // has a password. Thus it is not a failed attempt.
     if (!password) fail(401, message);
     const id = `${db.code}:${lane}`;
-    throttle.reserve(role, id, address);
+    const finish = await throttle.begin(role, id, address);
     let matches;
     try {
       matches = await hasher.verify(password, stored);
     } catch (error) {
-      throttle.release(role, id, address); // The check did not run.
+      finish("not checked");
       throw error;
     }
+    finish(matches ? "correct" : "wrong");
     if (!matches) fail(401, message);
-    throttle.succeed(role, id, address);
   }
 
   // The login of the host or of a viewer.
@@ -132,6 +132,8 @@ export function createSessions({ hasher, throttle, sessionDays, now = Date.now }
           new Date().toISOString(),
           generated,
         );
+        // The host page shows the new lane and its password. The message has no password.
+        db.notify({ type: "lane_created", lane_number: lane }, { role: "host" });
         return { status: "created", session_id: issue(db, "lane", lane), password: generated, lane_number: lane };
       });
     }

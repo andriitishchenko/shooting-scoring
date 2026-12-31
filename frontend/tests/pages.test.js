@@ -329,7 +329,7 @@ function hostSocket(b) {
         connect() {}
         disconnect() { this.stopped = true; }
     };
-    b.storage.saveHostSession('token');
+    b.storage.saveHostSession('token', 'HOST01');
     b.run('_connectWS()');
     return b.run('wsClient');
 }
@@ -337,12 +337,12 @@ function hostSocket(b) {
 test('the host page returns to the login screen when the socket rejects its session', () => {
     const { b } = hostContext();
     const socket = hostSocket(b);
-    assert.deepEqual(Object.keys(socket.handlers).sort(), ['authenticated', 'distance_update', 'event_status', 'lane_reset_requested', 'lane_session_reset', 'refresh', 'result_update', 'session_rejected']);
+    assert.deepEqual(Object.keys(socket.handlers).sort(), ['authenticated', 'distance_update', 'event_status', 'lane_created', 'lane_reset_requested', 'lane_session_reset', 'refresh', 'result_update', 'session_rejected']);
     b.get('admin-screen').classList.remove('hidden');
     b.get('code-screen').classList.add('hidden');
     socket.handlers.session_rejected({ type: 'session_rejected' });
     assert.equal(socket.stopped, true);
-    assert.equal(b.storage.getHostSession(), null);
+    assert.equal(b.storage.getHostSession('HOST01'), null);
     assert.equal(b.get('admin-screen').classList.contains('hidden'), true);
     assert.equal(b.get('code-screen').classList.contains('hidden'), false);
     assert.equal(b.get('code-input').value, 'HOST01');
@@ -1261,4 +1261,94 @@ test('a reload during quick clicks on the shot count shows and keeps the last co
     hold.resolve(); await first;
     await b.run('changeShots(5, 1)');
     assert.deepEqual(sent, [4, 5]);
+});
+
+// ── Small screens and texts of the host page ────────────────────────────────
+test('a group without a gender and a bow type has a title', () => {
+    const { b: host } = hostContext();
+    assert.equal(host.run(`formatGroupTitle(['unknown', 'unknown'])`), 'UNSPECIFIED');
+    assert.equal(host.run(`formatGroupTitle(['male', 'unknown'])`), 'MEN');
+    const { b: viewer } = viewerContext();
+    assert.equal(viewer.run(`_formatGroupTitle(['unknown', 'unknown'])`), 'UNSPECIFIED');
+    assert.equal(viewer.run(`_formatGroupTitle(['unknown', 'recurve'])`), 'RECURVE');
+});
+
+test('a new distance does not get the title of a distance that exists', async () => {
+    const titles = [];
+    const { b } = hostContext({ async addDistance(code, data) { titles.push(data.title); } });
+    for (const list of [[], ['Distance 1'], ['Distance 2'], ['Distance 3', 'Distance 4'], ['18 m', '30 m']]) {
+        b.context.__list = list.map((title, index) => ({ id: index + 1, title, status: 'pending', shots_count: 3 }));
+        b.run('currentDistances = __list');
+        await b.run('addDistance()');
+    }
+    assert.deepEqual(titles, ['Distance 1', 'Distance 2', 'Distance 3', 'Distance 5', 'Distance 3']);
+});
+
+test('a settings save without public access and without a password shows an error and sends nothing', async () => {
+    let saves = 0;
+    const { b } = hostContext({ async updateProperties() { saves++; return {}; } });
+    b.get('settings-error').className = 'hidden';
+    await b.run('openSettingsModal()');
+    b.get('setting-viewer-public').checked = false;
+    await b.run('saveSettings()');
+    assert.equal(saves, 0);
+    assert.match(b.get('settings-error').textContent, /Enter a viewer password/);
+    assert.equal(b.get('settings-error').classList.contains('hidden'), false);
+    b.get('setting-viewer-pw').value = 'made-up-password';
+    await b.run('saveSettings()');
+    assert.equal(saves, 1);
+});
+
+test('a refused copy of the code or of a link shows no "Copied"', async () => {
+    const { b } = clipboardContext({ clipboard: false, execCommand: false });
+    b.context.window.location.href = 'https://scores.example/host.html';
+    b.get('event-code-display').textContent = 'Code: HOST01';
+    b.run(`copyToClipboard('HOST01', 'event-code-display', 'Code copied!')`);
+    assert.equal(b.get('event-code-display').textContent, 'Code: HOST01');
+    assert.match(b.alerts.at(-1), /Copy it by hand: HOST01/);
+    b.get('btn-copy-viewer').textContent = 'Copy viewer link';
+    b.run(`copyLink('viewer')`);
+    assert.equal(b.get('btn-copy-viewer').textContent, 'Copy viewer link');
+    assert.match(b.alerts.at(-1), /https:\/\/scores\.example\/viewer\.html\?code=HOST01/);
+});
+
+test('the badges copy on a click, and not on a touchstart event', () => {
+    const { b, copied } = clipboardContext({ clipboard: false });
+    for (const start of b.windowListeners.DOMContentLoaded) start();
+    const badge = b.get('event-code-display');
+    assert.equal(badge.listeners.touchstart, undefined);
+    badge.click();
+    assert.deepEqual(copied, ['exec:copy']);
+});
+
+test('the Escape key closes the QR window', () => {
+    const { b } = hostContext();
+    for (const start of b.windowListeners.DOMContentLoaded) start();
+    for (const id of ['settings-modal', 'participant-modal', 'detail-modal']) b.get(id).className = 'modal hidden';
+    b.get('qr-modal').className = 'modal';
+    b.document.listeners.keydown.forEach(listener => listener({ key: 'Escape' }));
+    assert.equal(b.get('qr-modal').classList.contains('hidden'), true);
+});
+
+test('a new lane loads the lanes of the host page again', async () => {
+    const { b, calls, timers } = hostContext();
+    hostSocket(b).handlers.lane_created({ type: 'lane_created', lane_number: 4 });
+    await timers.fire();
+    assert.equal(calls.lanes, 1);
+});
+
+test('the import refuses a file that is not in UTF-8 and reads a UTF-8 file with a mark', async () => {
+    const sent = [];
+    const { b } = hostContext({ async importParticipantsCSV(code, text) { sent.push(text); return { added: 0, failed: 0, errors: [] }; } });
+    b.run(`currentEventData = { status: 'created' }`);
+    const importBytes = bytes => {
+        b.context.__event = { target: { value: 'x', files: [{ arrayBuffer: async () => new Uint8Array(bytes).buffer }] } };
+        return b.run('importCSV(__event)');
+    };
+    // "José" in Windows-1252: the last byte is not valid UTF-8.
+    await importBytes([...Buffer.from('name,lane,shift\nJos', 'latin1'), 0xe9, ...Buffer.from(',1,A\n')]);
+    assert.deepEqual(sent, []);
+    assert.match(b.alerts.at(-1), /not in UTF-8.*CSV UTF-8/);
+    await importBytes([0xef, 0xbb, 0xbf, ...Buffer.from('name,lane,shift\nJosé,1,A\n')]);
+    assert.deepEqual(sent, ['name,lane,shift\nJosé,1,A\n']);
 });

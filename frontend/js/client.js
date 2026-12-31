@@ -33,6 +33,13 @@ let navigationVersion = 0;
 let reconcileQueue = Promise.resolve();
 let scoreOpenVersion = 0;
 const scoreVersions = new Map();
+// The version changes when the user changes a score and when a save ends. A state that the
+// page asked for with an older version can miss these shots.
+const _newScoreVersion = (code, participantId) => {
+    const version = _scoreVersion(code, participantId) + 1;
+    scoreVersions.set(`${code}:${participantId}`, version);
+    return version;
+};
 const _scoreVersion = (code, participantId) => scoreVersions.get(`${code}:${participantId}`) || 0;
 // With a viewer password, the reads of participants and results need the lane session.
 api.readSession = () => (currentCode && currentLane ? AppStorage.getLaneSession(currentLane, currentCode) : null);
@@ -43,6 +50,7 @@ function _notice(message, recovery = false) {
         notice.textContent = message;
         notice.classList.remove('hidden');
     }
+    loadNoticeShown = false;
     const download = document.getElementById('recovery-download');
     if (download && recovery) download.classList.remove('hidden');
 }
@@ -50,6 +58,24 @@ function _notice(message, recovery = false) {
 function _reportError(message, error) {
     console.warn(message, error);
     _notice(`${message} ${error.message}`);
+}
+
+// A message about a load or a send that failed. The next successful load hides it.
+let loadNoticeShown = false;
+function _loadNotice(message) {
+    _notice(message);
+    loadNoticeShown = true;
+}
+
+function _reportLoadError(message, error) {
+    _reportError(message, error);
+    loadNoticeShown = true;
+}
+
+function _hideLoadNotice() {
+    if (!loadNoticeShown) return;
+    loadNoticeShown = false;
+    document.getElementById('client-notice')?.classList.add('hidden');
 }
 
 function _context() {
@@ -81,7 +107,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         const code = urlCode.trim().toUpperCase();
         document.getElementById('code-input').value = code;
         if (!_validCode(code)) {
-            _notice(`Enter ${CONFIG.CODE_LENGTH} letters or numbers for the event code.`);
+            _loadNotice(`Enter ${CONFIG.CODE_LENGTH} letters or numbers for the event code.`);
             return;
         }
         AppStorage.clearEventCode('client');
@@ -100,7 +126,7 @@ window.addEventListener('DOMContentLoaded', async () => {
             await _initConnections();
             await _tryAutoLogin(savedLane, savedSid);
         } catch (error) {
-            _reportError('Could not load the event. Try again.', error);
+            _reportLoadError('Could not load the event. Try again.', error);
         }
     }
     if (AppStorage.getRecoveryResults().length) {
@@ -150,6 +176,7 @@ async function _initConnections() {
         api.getEvent(context.code), api.getDistances(context.code), api.getPublicProperties(context.code)
     ]);
     if (!_isCurrent(context)) return;
+    _hideLoadNotice();
     // The lane screen does not read the participants. A viewer password can close them.
     laneCount = properties.highest_lane ?? 0;
     eventData = event;
@@ -175,7 +202,7 @@ async function _tryAutoLogin(lane, sessionId) {
             AppStorage.clearLane();
             _showLaneAuthScreen(lane);
         } else {
-            _reportError('Could not restore the lane. Your saved session is kept. Try again.', error);
+            _reportLoadError('Could not restore the lane. Your saved session is kept. Try again.', error);
         }
     }
 }
@@ -183,7 +210,7 @@ async function _tryAutoLogin(lane, sessionId) {
 async function clientEnter() {
     if (entering) return;
     const code = document.getElementById('code-input').value.trim().toUpperCase();
-    if (!_validCode(code)) { _notice(`Enter ${CONFIG.CODE_LENGTH} letters or numbers for the event code.`); return; }
+    if (!_validCode(code)) { _loadNotice(`Enter ${CONFIG.CODE_LENGTH} letters or numbers for the event code.`); return; }
     entering = true;
     contextVersion++;
     currentCode = code;
@@ -195,7 +222,7 @@ async function clientEnter() {
         AppStorage.saveEventCode(code, 'client');
         showLaneSelection();
     } catch (error) {
-        if (_isCurrent(context)) _reportError('Could not load the event.', error);
+        if (_isCurrent(context)) _reportLoadError('Could not load the event.', error);
     } finally { entering = false; }
 }
 
@@ -258,7 +285,14 @@ async function selectLane(laneNumber) {
         const res = await api.laneLogin(context.code, laneNumber, AppStorage.getLaneSession(laneNumber, context.code));
         if (_isCurrent(context)) await _handleLaneLoginResult(res, laneNumber);
     } catch (error) {
-        if (_isCurrent(context)) _reportError('Could not access the lane.', error);
+        if (!_isCurrent(context)) return;
+        _reportLoadError('Could not access the lane.', error);
+        // The user stays on the lane screen. Continue to ask for the lane count.
+        if (_visibleScreen() === 'lane-screen') {
+            wsClient?.disconnect();
+            currentLane = null;
+            _watchLaneList(_context());
+        }
     } finally { laneSubmitting = false; }
 }
 
@@ -526,7 +560,7 @@ function _reconcile() {
         updateTotalScore();
     });
     reconcileQueue = task.catch(error => {
-        if (_isCurrent(context)) _reportError('Could not refresh lane data. Try again.', error);
+        if (_isCurrent(context)) _reportLoadError('Could not refresh lane data. Try again.', error);
     });
     return reconcileQueue;
 }
@@ -565,7 +599,9 @@ function _markShot({ series, shot }) {
 async function _refreshParticipantState(participantId, context) {
     const version = _scoreVersion(context.code, participantId);
     const state = await api.getParticipantState(context.code, participantId);
-    if (!_isCurrent(context) || version !== _scoreVersion(context.code, participantId)) return;
+    if (!_isCurrent(context)) return;
+    // The shots changed, or a save ended, after the request. The answer can be older than the save. Ask again.
+    if (version !== _scoreVersion(context.code, participantId)) return _refreshParticipantState(participantId, context);
     const merged = _mergePendingResults(participantId, state);
     AppStorage.saveParticipantState(participantId, merged, context.code);
     const screen = _visibleScreen();
@@ -595,6 +631,7 @@ async function loadLaneParticipants({ show = false } = {}) {
     participants = loadedParticipants;
     allowAddParticipant = properties.client_allow_add_participant !== false;
     configuredLanes = properties.lane_count ?? CONFIG.LANE_COUNT;
+    _hideLoadNotice();
     await _syncPendingResults();
     if (!_isCurrent(context)) return;
     await _refreshAllParticipantStates();
@@ -645,7 +682,7 @@ async function _refreshAllParticipantStates() {
             AppStorage.saveParticipantState(participant.id, _mergePendingResults(participant.id, participant.state), context.code);
         }
     }
-    if (failed) _notice(`Could not refresh the scores of ${failed} participant${failed === 1 ? '' : 's'}. The saved scores are shown.`);
+    if (failed) _loadNotice(`Could not refresh the scores of ${failed} participant${failed === 1 ? '' : 's'}. The saved scores are shown.`);
 }
 
 function _mergePendingResults(participantId, serverState) {
@@ -669,7 +706,22 @@ function _mergePendingResults(participantId, serverState) {
     return state;
 }
 
-async function _syncPendingResults() {
+// Send the unsent scores again after a temporary error: no answer, too many requests, or a
+// server error. The socket can stay connected, and then no message starts a refresh.
+// Return false for a different error, because the same request fails again.
+let syncTimer = null;
+function _retrySync(error) {
+    if (error?.status && error.status !== 429 && error.status < 500) return false;
+    const context = _context();
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => {
+        if (_isCurrent(context)) _syncPendingResults(true).catch(err => console.warn('Could not send the scores again:', err));
+    }, CONFIG.SYNC_RETRY_MS);
+    return true;
+}
+
+// `quiet`: a retry. The save status on the score screen already shows that the scores wait.
+async function _syncPendingResults(quiet = false) {
     const code = currentCode;
     const lane = currentLane;
     const sessionId = AppStorage.getLaneSession(lane, code);
@@ -689,7 +741,8 @@ async function _syncPendingResults() {
                 status.textContent = 'Saved';
             }
         } catch (err) {
-            _reportError('Unsent scores remain on this device. Could not sync them.', err);
+            const retry = _retrySync(err);
+            if (!retry || !quiet) _reportLoadError('Unsent scores remain on this device. Could not sync them.', err);
         }
     }
 }
@@ -768,7 +821,12 @@ async function submitParticipant(e) {
         await api.addParticipant(context.code, participant, sid);
         if (!_isCurrent(context)) return;
         document.getElementById('participant-form').reset();
-        await loadLaneParticipants({ show: true });
+        try { await loadLaneParticipants({ show: true }); }
+        catch (error) {
+            if (!_isCurrent(context)) return;
+            _showScreen('participants-screen');
+            _reportLoadError('The participant was added. Could not load the list.', error);
+        }
     } catch (error) {
         if (_isCurrent(context)) _reportError('Could not add the participant.', error);
     } finally {
@@ -793,13 +851,17 @@ async function openScoreInput(participantId) {
     const context = _context();
     const navigation = navigationVersion;
     const opening = ++scoreOpenVersion;
-    let state;
+    let state, version;
     try {
-        state = await api.getParticipantState(context.code, participantId);
+        // A save that ends during the request can be newer than the answer. Then ask again.
+        do {
+            version = _scoreVersion(context.code, participantId);
+            state = await api.getParticipantState(context.code, participantId);
+        } while (version !== _scoreVersion(context.code, participantId));
     } catch (error) {
         state = AppStorage.getParticipantState(participantId, context.code);
         if (!state) throw error;
-        _reportError('Could not load current scores. The saved scores on this device are shown.', error);
+        _reportLoadError('Could not load current scores. The saved scores on this device are shown.', error);
     }
     if (!_isCurrent(context) || navigation !== navigationVersion || opening !== scoreOpenVersion) return;
     if (eventData.status !== 'started' || _getActiveDist()?.id !== activeDist.id) return _reconcile();
@@ -877,7 +939,12 @@ function renderScoreGrid() {
 let _currentShot = null;
 let _lastEntry   = null; // the value and series that the user entered last, for the delete button
 
+// The host started a different distance, and the page did not open it yet. The shots on the
+// screen belong to the old distance. `_reconcile` opens the new one.
+const _distanceChanged = () => _getActiveDist()?.id !== currentDistanceId;
+
 function _scoresEditable() {
+    if (eventData?.status === 'started' && _distanceChanged()) return false;
     if (eventData?.status === 'started') return true;
     alert('Scores can only be changed while the competition is running. Your saved scores remain on this device.');
     return false;
@@ -911,6 +978,7 @@ function inputScore(score, isX = false) {
     }
     const ad = _getActiveDist();
     if (!ad) { alert('No active distance.'); return; }
+    if (_distanceChanged()) return;
 
     const next = _findNextEmpty();
     const editing = _currentShot && results.some(result => result.shot === _currentShot.shotNum);
@@ -1030,11 +1098,12 @@ async function _saveCurrentResults() {
     const distanceId = currentDistanceId;
     const lane = currentLane;
     const sessionId = AppStorage.getLaneSession(lane, code);
-    const version = _scoreVersion(code, participantId) + 1;
-    scoreVersions.set(`${code}:${participantId}`, version);
+    _newScoreVersion(code, participantId);
     const snapshot = _mapForApi().map(({shot_number, score, is_x}) => ({shot_number, score, is_x}));
+    // Without a copy on the device, the scores still go to the server.
+    let stored = true;
     try { AppStorage.savePendingResults(code, participantId, distanceId, lane, sessionId, snapshot); }
-    catch (error) { _reportError('Scores are not saved on this device.', error); return false; }
+    catch (error) { stored = false; _reportError('Scores are not saved on this device.', error); }
     const status = document.getElementById('save-status');
     if (status && currentParticipant?.id === participantId) status.textContent = 'Saving…';
 
@@ -1045,10 +1114,10 @@ async function _saveCurrentResults() {
         if (result.cleared) {
             try {
                 const fresh = await api.getParticipantState(code, participantId, sessionId);
-                if (currentCode === code && currentLane === lane && _scoreVersion(code, participantId) === version) {
+                if (currentCode === code && currentLane === lane && _scoreVersion(code, participantId) === result.version) {
                     AppStorage.saveParticipantState(participantId, _mergePendingResults(participantId, fresh), code);
                 }
-            } catch (error) { _reportError('Scores were saved. Could not refresh the totals.', error); }
+            } catch (error) { _reportLoadError('Scores were saved. Could not refresh the totals.', error); }
         }
         if (result.cleared && currentCode === code && currentParticipant?.id === participantId
             && currentDistanceId === distanceId && status) {
@@ -1059,8 +1128,9 @@ async function _saveCurrentResults() {
         console.warn('Results remain saved on this device and will retry when the connection returns:', err);
         if (currentCode === code && currentParticipant?.id === participantId
             && currentDistanceId === distanceId && status) {
-            status.textContent = 'Saved on device; waiting to sync';
+            status.textContent = stored ? 'Saved on device; waiting to sync' : 'Not saved; waiting to sync';
         }
+        _retrySync(err);
         return false;
     }
 }
@@ -1085,7 +1155,7 @@ async function _queueResultReplacement(code, participantId, distanceId, lane, se
         if (latest && cleared) {
             AppStorage.clearPendingResults(code, participantId, distanceId);
         }
-        return { sent: true, cleared };
+        return { sent: true, cleared, version: cleared ? _newScoreVersion(code, participantId) : null };
     });
     resultSaveQueue.set(key, task);
     try {
@@ -1096,6 +1166,7 @@ async function _queueResultReplacement(code, participantId, distanceId, lane, se
 }
 
 async function backToParticipants() {
+    const context = _context();
     const ad = _getActiveDist();
     if (ad) {
         const totalSeries = Math.ceil(ad.shots_count / CONFIG.SERIES_SIZE);
@@ -1109,12 +1180,13 @@ async function backToParticipants() {
         }
     }
     await _autoSave();
+    if (!_isCurrent(context)) return;
     currentParticipant = null;
     currentDistanceId = null;
     results = [];
     _showScreen('participants-screen');
     try { await loadLaneParticipants(); }
-    catch (error) { _reportError('Could not load the participants.', error); }
+    catch (error) { _reportLoadError('Could not load the participants.', error); }
 }
 
 // ============================================================

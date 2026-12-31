@@ -22,7 +22,7 @@ let _entryEpoch      = null;
 // The tap on the area of the hidden controls shows them for some seconds (a touch screen has no pointer).
 let controlsTimer    = null;
 // With a viewer password, the reads of participants and results need the viewer session.
-api.readSession = () => AppStorage.getViewerSession();
+api.readSession = () => AppStorage.getViewerSession(currentCode);
 
 function _clearTimers() {
     clearInterval(refreshInterval);
@@ -72,7 +72,7 @@ async function _relogin(code, delay = 3000) {
         // that the event exists and that the host did not end the viewer sessions.
         const event = await api.getEvent(code);
         if (currentCode !== code || !_applyEvent(event, code)) return;
-        const res = await api.viewerLogin(code, '', AppStorage.getViewerSession());
+        const res = await api.viewerLogin(code, '', AppStorage.getViewerSession(code));
         if (currentCode !== code) return;
         if (res.ok) { await _enterViewer(code, res.session_id); return; }
     } catch (err) {
@@ -169,7 +169,7 @@ async function viewerEnter({ auto = false } = {}) {
     if (auto) { if (!_applyEvent(eventObj, code)) return; }
     else { _entryEpoch = _epochOf(eventObj); _applySettings(eventObj); }
 
-    const savedSid = AppStorage.getViewerSession();
+    const savedSid = AppStorage.getViewerSession(code);
     try {
         const res = await api.viewerLogin(code, '', savedSid);
         if (res.ok) { await _enterViewer(code, res.session_id); return; }
@@ -216,7 +216,7 @@ async function submitViewerPassword() {
 
 async function _enterViewer(code, sessionId) {
     AppStorage.saveEventCode(code, 'viewer');
-    AppStorage.saveViewerSession(sessionId);
+    AppStorage.saveViewerSession(sessionId, code);
     if (_entryEpoch !== null) AppStorage.saveViewerEpoch(code, _entryEpoch);
     _entryEpoch = null;
     currentCode  = code;
@@ -238,18 +238,17 @@ async function _enterViewer(code, sessionId) {
 }
 
 // Exit and forget the event `code`. Another window of this browser can show a
-// different event and save its code. Then keep the saved code and session.
+// different event and save its code. Then keep the saved code of that window.
 function exitViewer(silent = false, code = currentCode) {
     if (!silent && !confirm('Exit viewer?')) return;
     _clearTimers();
     const saved = AppStorage.getEventCode('viewer');
-    if (!code || !saved || saved === code) {
-        // The user exits: end the session on the server too. A failure does not stop
-        // the exit. A silent exit comes after the event or the session ended.
-        if (!silent) api.logout(code || saved, AppStorage.getViewerSession()).catch(() => {});
-        AppStorage.clearEventCode('viewer');
-        AppStorage.clearViewerSession();
-    }
+    const own = code || saved;
+    // The user exits: end the session on the server too. A failure does not stop
+    // the exit. A silent exit comes after the event or the session ended.
+    if (!silent) api.logout(own, AppStorage.getViewerSession(own)).catch(() => {});
+    AppStorage.clearViewerSession(own);
+    if (saved === own) AppStorage.clearEventCode('viewer');
     if (code) AppStorage.clearViewerEpoch(code);
     currentCode = null;
     _pendingCode = null;
@@ -300,7 +299,7 @@ async function _loadAndRender() {
         // Forget the session first. Otherwise the login gives the same session again.
         if (err.status === 401) {
             _clearTimers();
-            AppStorage.clearViewerSession();
+            AppStorage.clearViewerSession(code);
             return _relogin(code);
         }
         clearTimeout(retryTimer);
@@ -448,7 +447,7 @@ function _esc(s) {
 
 function _formatGroupTitle(arr) {
     const m = { male: 'MEN', female: 'WOMEN', unknown: 'UNSPECIFIED', compound: 'COMPOUND BOW', barebow: 'BAREBOW', recurve: 'RECURVE' };
-    return arr.filter(i => i !== 'unknown').map(i => m[i] || i).join(' - ');
+    return arr.filter(i => i !== 'unknown').map(i => m[i] || i).join(' - ') || m.unknown;
 }
 
 function _autoScrollOn() {

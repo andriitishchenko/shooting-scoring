@@ -165,6 +165,18 @@
     background: var(--gray-50);
 }
 
+/* On the client page, a message can show above the score screen. The score screen gets the
+   height that stays, so all score buttons are on the screen. */
+body:has(#score-screen:not(.hidden)) {
+    display: flex;
+    flex-direction: column;
+    min-height: 0; /* 100vh of the page is higher than the visible height on a phone */
+    height: 100vh;
+    height: 100dvh;
+}
+#score-screen { flex: 1; min-height: 0; }
+#score-screen .score-input-screen { height: 100%; }
+
 .screen-header, .score-header {
     display: flex;
     justify-content: space-between;
@@ -235,6 +247,7 @@
 .shot-btn.selected { border-color: var(--primary); background: #E3F2FD; }
 
 .series-total {
+    grid-column: -2 / -1; /* the last column, also when the last series has fewer shots */
     text-align: right;
     font-weight: 700;
     font-size: var(--font-base);

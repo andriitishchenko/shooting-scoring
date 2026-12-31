@@ -101,3 +101,19 @@ test('the admin screen has no width limit, and the passwords on it are blurred u
     }
     assert.match(/<span[^>]*id="event-password-display"[^>]*>/.exec(read('host.html'))[0], /tabindex="0"/);
 });
+
+test('the password fields of the pages have the style of the text fields', () => {
+    const css = read('css/main.css');
+    assert.match(css, /input\[type="password"\],[^{}]*\{[^}]*width: 100%/);
+    assert.match(css, /input\[type="password"\]:focus,[^{}]*\{[^}]*border-color/);
+});
+
+test('the total of a series is in the last column also when the series has fewer shots', () => {
+    assert.match(read('css/client.css'), /\n\.series-total \{[^}]*grid-column: -2 \/ -1;/);
+});
+
+test('the score screen of the client page has the visible height, and not the minimum height of the page', () => {
+    const rule = read('css/client.css').match(/body:has\(#score-screen:not\(\.hidden\)\) \{([^}]*)\}/)?.[1] ?? '';
+    assert.match(rule, /min-height: 0;/);
+    assert.match(rule, /height: 100dvh;/);
+});

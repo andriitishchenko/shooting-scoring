@@ -157,7 +157,7 @@ characters. The API accepts 1 to 16 characters.
 ## Scoring application
 
 Select **Scoring** on the home page to open the separate Archery Scoring
-application at `/scoring/`. Its files are in `frontend/scoring`.
+application at `https://sf.dmn.quest`. Its files are in `frontend/scoring`.
 See `DOCS/SCORING.md` (local only) for the build and server changes.
 
 ## Tests

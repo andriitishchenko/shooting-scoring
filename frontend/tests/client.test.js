@@ -317,12 +317,30 @@ test('an older refresh cannot replace scores edited while it was loading', async
     assert.equal(b.run('results[0].score'), 8);
 });
 
-test('a storage failure is reported before a score request is sent', async () => {
+test('a storage failure is reported, and the newest scores still go to the server', async () => {
     const b = clientContext();
+    // An older unsent record is in the storage. It must not replace the new shots.
+    b.storage.savePendingResults('EVENT1', 4, 7, 1, 'lane-token', [{ shot_number: 1, score: 2, is_x: false }]);
     b.context.localStorage.setItem = () => { throw new Error('Quota exceeded'); };
-    assert.equal(await b.run('_saveCurrentResults()'), false);
-    assert.equal(b.data.saves.length, 0);
+    b.run('inputScore(8)');
+    await tick();
+    assert.deepEqual(b.data.saves.map(save => save.shots.map(shot => shot.score)), [[9, 8]]);
     assert.match(b.get('client-notice').textContent, /not saved on this device/);
+    assert.equal(b.storage.getPendingResult('EVENT1', 4, 7), null);
+});
+
+test('a failed send without a copy on the device keeps the newest scores in memory and sends them later', async () => {
+    const b = clientContext();
+    b.storage.savePendingResults('EVENT1', 4, 7, 1, 'lane-token', [{ shot_number: 1, score: 2, is_x: false }]);
+    b.context.localStorage.setItem = () => { throw new Error('Quota exceeded'); };
+    const send = b.context.api.replaceDistanceResults;
+    b.context.api.replaceDistanceResults = async () => { throw new TypeError('fetch failed'); };
+    assert.equal(await b.run('_saveCurrentResults()'), false);
+    assert.equal(b.get('save-status').textContent, 'Not saved; waiting to sync');
+    b.context.api.replaceDistanceResults = send;
+    await b.run('_syncPendingResults()');
+    assert.deepEqual(b.data.saves.map(save => save.shots.map(shot => shot.score)), [[9]]);
+    assert.equal(b.storage.getPendingResults('EVENT1', 1).length, 0);
 });
 
 test('invalid URL event codes do not start requests or clear the saved session', async () => {
@@ -379,6 +397,7 @@ test('a score update never replaces scores typed while it was loading', async ()
     const b = refreshContext(); const hold = deferred();
     b.context.api.getParticipantState = async () => { const snapshot = structuredClone(b.data.state); await hold.promise; return snapshot; };
     b.data.state.distances[0].shots = [{ shot: 1, score: 2, is_x: false }];
+    b.context.api.replaceDistanceResults = async (code, pid, did, shots) => { b.data.state.distances[0].shots = plain(shots).map(shot => ({ shot: shot.shot_number, score: shot.score, is_x: shot.is_x })); };
     const refresh = b.run(`_refreshParticipantState(4, __context)`); await tick();
     b.run('results[0].score = 8');
     const save = b.run('_saveCurrentResults()');
@@ -773,4 +792,96 @@ test('a new shot count of the active distance draws the grid again and keeps the
     assert.equal(b.document.querySelectorAll('.shot-btn').length, 6);
     assert.equal(b.run('_currentShot.shotNum'), 1);
     assert.equal(b.document.querySelector('[data-series="1"][data-shot="1"]').classList.contains('selected'), true);
+});
+
+// ── Messages about a failed load ────────────────────────────────────────────
+const noticeHidden = b => b.get('client-notice').classList.contains('hidden');
+const failOnce = (api, name, message = 'down') => {
+    const original = api[name];
+    api[name] = async () => { api[name] = original; throw new Error(message); };
+};
+
+test('the message of a failed entry goes away after a correct entry', async () => {
+    const b = clientContext();
+    b.run(`_showScreen('code-screen')`);
+    b.get('client-notice').className = 'error-banner hidden';
+    b.get('code-input').value = 'EVENT1';
+    failOnce(b.context.api, 'getEvent', 'Event not found');
+    await b.run('clientEnter()');
+    assert.equal(noticeHidden(b), false);
+    await b.run('clientEnter()');
+    assert.equal(b.visible(), 'lane-screen');
+    assert.equal(noticeHidden(b), true);
+});
+
+test('the message of a failed refresh goes away after a successful refresh, a message about unsent scores stays', async () => {
+    const b = clientContext();
+    b.get('client-notice').className = 'error-banner hidden';
+    failOnce(b.context.api, 'getEvent');
+    await b.run('_reconcile()');
+    assert.match(b.get('client-notice').textContent, /Could not refresh lane data/);
+    assert.equal(noticeHidden(b), false);
+    await b.run('_reconcile()');
+    assert.equal(noticeHidden(b), true);
+    b.run(`_notice('Unsent scores are kept.', true)`);
+    await b.run('_reconcile()');
+    assert.equal(noticeHidden(b), false);
+});
+
+test('a participant that was added shows no add error when the list does not load', async () => {
+    const b = clientContext();
+    let added = 0;
+    b.context.api.addParticipant = async () => { added++; };
+    b.run(`_showScreen('add-participant-screen')`);
+    failOnce(b.context.api, 'getParticipants');
+    await b.run('submitParticipant({ preventDefault() {} })');
+    assert.equal(added, 1);
+    assert.equal(b.visible(), 'participants-screen');
+    assert.match(b.get('client-notice').textContent, /participant was added\. Could not load the list/);
+    // A refused participant keeps the form open.
+    b.context.api.addParticipant = async () => { throw new Error('Name is too long'); };
+    b.run(`_showScreen('add-participant-screen')`);
+    await b.run('submitParticipant({ preventDefault() {} })');
+    assert.equal(b.visible(), 'add-participant-screen');
+    assert.match(b.get('client-notice').textContent, /Could not add the participant/);
+});
+
+test('a failed lane login keeps the poll for the lane count', async () => {
+    const b = clientContext();
+    b.context.CONFIG.RESET_POLL_MS = 5;
+    b.context.api.laneLogin = async () => { throw new Error('down'); };
+    b.run('currentLane = null; showLaneSelection()');
+    await b.run('selectLane(3)');
+    assert.equal(b.run('currentLane'), null);
+    b.context.api.getPublicProperties = async () => ({ lane_count: 5, highest_lane: 0 });
+    await new Promise(resolve => setTimeout(resolve, 40));
+    b.run('_stopLaneListWatch()');
+    assert.equal(b.get('lane-buttons').children.length, 5);
+});
+
+test('a score is not accepted while the page still shows the old distance', async () => {
+    const b = clientContext();
+    b.run(`distances = [{ id: 7, status: 'finished', shots_count: 3 }, { id: 8, status: 'active', shots_count: 6 }]`);
+    b.run('inputScore(10)');
+    await b.run('deleteLastScore()');
+    await tick();
+    assert.equal(b.data.saves.length, 0);
+    assert.equal(b.run('results.length'), 1);
+    assert.equal(b.storage.getPendingResults('EVENT1', 1).length, 0);
+});
+
+test('unsent scores are sent again after a temporary error while the socket stays connected', async () => {
+    for (const [error, sent] of [[new TypeError('fetch failed'), 1], [Object.assign(new Error('busy'), { status: 503 }), 1], [Object.assign(new Error('refused'), { status: 422 }), 0]]) {
+        const b = clientContext();
+        b.context.CONFIG.SYNC_RETRY_MS = 5;
+        const send = b.context.api.replaceDistanceResults;
+        let failures = 0;
+        // Two errors: the retry must start the next retry.
+        b.context.api.replaceDistanceResults = async (...args) => { if (failures++ < 2) throw error; return send(...args); };
+        await b.run('_saveCurrentResults()');
+        assert.match(b.get('save-status').textContent, /waiting to sync/);
+        await new Promise(resolve => setTimeout(resolve, 60));
+        assert.equal(b.data.saves.length, sent, error.message);
+        if (sent) assert.equal(b.get('save-status').textContent, 'Saved');
+    }
 });

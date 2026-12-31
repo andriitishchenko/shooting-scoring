@@ -51,7 +51,7 @@ async function stack(t, { shots = 6 } = {}) {
     const makePage = (files, values = null) => {
         const b = browserContext();
         b.context.CONFIG = {
-            CODE_LENGTH: 6, LANE_COUNT: 28, SERIES_SIZE: 3, REQUEST_TIMEOUT_MS: 5000, RESET_POLL_MS: 40,
+            CODE_LENGTH: 6, LANE_COUNT: 28, SERIES_SIZE: 3, REQUEST_TIMEOUT_MS: 5000, RESET_POLL_MS: 40, SYNC_RETRY_MS: 5000,
             API_BASE_URL: `${base}/api`, WS_BASE_URL: `${base.replace('http', 'ws')}/ws`,
         };
         b.context.fetch = (url, ...args) => {

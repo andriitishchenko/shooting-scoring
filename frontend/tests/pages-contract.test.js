@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { CODE, wait, waitFor, stack } = require('./stack');
+const { browserContext } = require('./helpers');
 
 const plain = value => JSON.parse(JSON.stringify(value));
 const unwrap = async promise => plain(await promise);
@@ -21,7 +22,7 @@ test('every API method works against the Node server', async t => {
 
     const created = await api(`createEvent('${code}', 6)`);
     assert.deepEqual(Object.keys(created).sort(), ['code', 'host_password', 'message', 'session_id']);
-    b.storage.saveHostSession(created.session_id);
+    b.storage.saveHostSession(created.session_id, code);
 
     assert.deepEqual(await api(`getEvent('${code}')`), {
         code, shots_count: 6, status: 'created', created_at: (await api(`getEvent('${code}')`)).created_at, started_at: null, finished_at: null,
@@ -59,7 +60,7 @@ test('every API method works against the Node server', async t => {
     assert.notEqual(hostLogin.session_id, created.session_id);
     // A second login does not end the first session.
     assert.equal((await api(`updateEvent('${code}', { shots_count: 6 })`)).message, 'Event updated');
-    b.storage.saveHostSession(hostLogin.session_id);
+    b.storage.saveHostSession(hostLogin.session_id, code);
     assert.equal((await api(`viewerLogin('${code}', '')`)).ok, true);
     const lane = await api(`laneLogin('${code}', 1)`);
     assert.equal(lane.status, 'created');
@@ -135,7 +136,7 @@ test('host page runs a full competition against the Node server', async t => {
     await waitFor(() => /Anna/.test(b.get('participants-container').innerHTML), 'participant rendered');
 
     const csv = 'name,lane,shift\nBob,2,B\n';
-    await b.run(`importCSV({ target: { files: [{ text: async () => ${JSON.stringify(csv)} }], value: 'x' } })`);
+    await b.run(`importCSV({ target: { files: [{ arrayBuffer: async () => new TextEncoder().encode(${JSON.stringify(csv)}).buffer }], value: 'x' } })`);
     assert.match(b.alerts.at(-1), /Added: 1/);
     assert.match(b.get('participants-container').innerHTML, /Bob/);
 
@@ -321,11 +322,11 @@ test('the exit buttons end the host and viewer sessions on the server', async t 
     const hostSession = (await s.call('POST', '/api/sessions/CNTR01/host', { password: s.hostPassword })).data.session_id;
     const host = s.makeHost();
     host.context.location = { href: 'http://scores.test/host.html' };
-    host.storage.saveHostSession(hostSession);
+    host.storage.saveHostSession(hostSession, 'CNTR01');
     host.run(`currentCode = 'CNTR01'`);
     assert.equal((await s.call('GET', '/api/properties/CNTR01', undefined, hostSession)).status, 200);
     host.run('exitHost()');
-    assert.equal(host.storage.getHostSession(), null);
+    assert.equal(host.storage.getHostSession('CNTR01'), null);
     await waitFor(async () => (await s.call('GET', '/api/properties/CNTR01', undefined, hostSession)).status === 401, 'host session ends on the server');
 
     await s.call('PATCH', '/api/properties/CNTR01', { viewer_password: 'viewer-password-1' }, s.host);
@@ -465,4 +466,74 @@ test('the host is asked again when another admin starts a different distance dur
     assert.deepEqual(list, ['finished', 'active', 'pending']);
     const state = (await s.call('GET', `/api/results/CNTR01/state/${s.participant}`, undefined, s.host)).data.distances;
     assert.deepEqual(state.map(d => d.shots_taken), [6, 0, 0]);
+});
+
+// Two tabs of one browser: two pages with one shared localStorage.
+test('two host tabs with two events keep their own sessions', async t => {
+    const s = await stack(t);
+    const other = (await s.call('POST', '/api/events/create', { code: 'OTHR01', shots_count: 6 })).data;
+    const one = s.makeHost();
+    const two = s.makeHost();
+    two.context.localStorage = one.context.localStorage;
+    for (const [page, code, password] of [[one, CODE, s.hostPassword], [two, 'OTHR01', other.host_password]]) {
+        page.context.location = { href: '' };
+        page.get('code-input').value = code;
+        page.get('password-input').value = password;
+        await page.run('hostEnter()');
+    }
+    await waitFor(() => one.run('currentEventData?.status') === 'created', 'the first event loads');
+    await one.run('startEvent()');
+    assert.equal((await s.call('GET', `/api/events/${CODE}`)).data.status, 'started');
+    const [first, second] = [one.storage.getHostSession(CODE), two.storage.getHostSession('OTHR01')];
+    one.run('exitHost()');
+    await waitFor(async () => (await s.call('GET', `/api/properties/${CODE}`, undefined, first)).status === 401, 'the exit ends the first session');
+    assert.equal((await s.call('GET', '/api/properties/OTHR01', undefined, second)).status, 200);
+    assert.equal(two.storage.getHostSession('OTHR01'), second);
+    assert.equal(two.storage.getEventCode('host'), 'OTHR01');
+});
+
+test('two viewer windows with two protected events keep their own sessions', async t => {
+    const s = await stack(t);
+    const other = (await s.call('POST', '/api/events/create', { code: 'OTHR01', shots_count: 6 })).data;
+    await s.call('PATCH', `/api/properties/${CODE}`, { viewer_password: 'made-up-viewer-1' }, s.host);
+    await s.call('PATCH', '/api/properties/OTHR01', { viewer_password: 'made-up-viewer-2' }, other.session_id);
+    const one = s.makeViewer();
+    const two = s.makeViewer();
+    two.context.localStorage = one.context.localStorage;
+    for (const [page, code, password] of [[one, CODE, 'made-up-viewer-1'], [two, 'OTHR01', 'made-up-viewer-2']]) {
+        page.get('code-input').value = code;
+        await page.run('viewerEnter()');
+        page.get('viewer-pw-input').value = password;
+        await page.run('submitViewerPassword()');
+    }
+    for (const page of [one, two]) {
+        await page.run('_loadAndRender()');
+        assert.equal(page.get('viewer-pw-screen').classList.contains('hidden'), true);
+        assert.equal(page.get('results-screen').classList.contains('hidden'), false);
+    }
+});
+
+test('a typed host password is checked also when a session is saved', async t => {
+    const s = await stack(t);
+    const b = s.makeHost();
+    b.storage.saveHostSession(s.host, CODE);
+    b.get('code-input').value = CODE;
+    b.get('password-input').value = 'made-up-wrong-password';
+    await b.run('hostEnter()');
+    assert.match(b.alerts.at(-1), /Login failed: Invalid admin password/);
+    assert.equal(b.storage.getHostPassword(), '');
+    // Without a password, the saved session logs in.
+    b.get('password-input').value = '';
+    await b.run('hostEnter()');
+    assert.equal(b.run('currentCode'), CODE);
+});
+
+test('a session that an older version saved without the event code still works', () => {
+    const b = browserContext();
+    for (const [role, get] of [['host', 'getHostSession'], ['viewer', 'getViewerSession']]) {
+        b.storage.saveEventCode('OLD001', role);
+        b.values.set(`${role}_session_id`, '"old-token"');
+        assert.equal(b.storage[get]('OLD001'), 'old-token');
+        assert.equal(b.storage[get]('OTHR01'), null);
+    }
 });

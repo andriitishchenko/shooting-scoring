@@ -11,14 +11,16 @@ let allResults         = {};
 let _detailContext = null;
 let _detailSaving = false;
 // The reads of participants and results use the host session.
-api.readSession = () => AppStorage.getHostSession();
+// Another tab of this browser can use a different event. Thus give the event code of this
+// page to each AppStorage call for the session.
+api.readSession = () => AppStorage.getHostSession(currentCode);
 
 // ============================================================
 // INIT
 // ============================================================
 window.addEventListener('DOMContentLoaded', () => {
     const savedCode = AppStorage.getEventCode('host');
-    const savedSid  = AppStorage.getHostSession();
+    const savedSid  = AppStorage.getHostSession(savedCode);
     if (savedCode && savedSid) {
         currentCode = savedCode;
         loadAdminPanel();
@@ -27,7 +29,7 @@ window.addEventListener('DOMContentLoaded', () => {
     // Keyboard shortcuts
     document.addEventListener('keydown', e => {
         if (e.key !== 'Escape') return;
-        ['settings-modal', 'participant-modal', 'detail-modal'].some(id => {
+        ['settings-modal', 'participant-modal', 'detail-modal', 'qr-modal'].some(id => {
             const el = document.getElementById(id);
             if (el && !el.classList.contains('hidden')) {
                 if (id === 'detail-modal') closeDetailModal();
@@ -38,19 +40,13 @@ window.addEventListener('DOMContentLoaded', () => {
         });
     });
 
-    // Touch/click-to-copy badges — touchstart eliminates 300ms tap delay on mobile
+    // The badges copy their text. Use only the click event: a browser on a phone can refuse
+    // the clipboard for a touchstart event.
     function _addCopyListener(id, getText, msg) {
         const el = document.getElementById(id);
-        let _didTouch = false;
-        el.addEventListener('touchstart', (e) => {
-            e.preventDefault();
-            _didTouch = true;
+        el.addEventListener('click', () => {
             // A touch screen has no hover. The focus shows a blurred password.
             el.focus({ preventScroll: true });
-            copyToClipboard(getText(), id, msg);
-        }, { passive: false });
-        el.addEventListener('click', () => {
-            if (_didTouch) { _didTouch = false; return; }
             copyToClipboard(getText(), id, msg);
         });
     }
@@ -84,7 +80,7 @@ async function hostEnter() {
             const res = await api.createEvent(code);
             // res: { code, host_password, session_id }
             AppStorage.saveEventCode(code, 'host');
-            AppStorage.saveHostSession(res.session_id);
+            AppStorage.saveHostSession(res.session_id, code);
             AppStorage.saveHostPassword(res.host_password);
             currentCode = code;
             loadAdminPanel();
@@ -95,11 +91,12 @@ async function hostEnter() {
     }
 
     // Event exists — log in via sessions endpoint
-    const savedSid = AppStorage.getHostSession();
+    // A saved session logs in without a check of the password. Thus do not send it with a typed password.
+    const savedSid = password ? null : AppStorage.getHostSession(code);
     try {
         const res = await api.hostLogin(code, password, savedSid);
         AppStorage.saveEventCode(code, 'host');
-        AppStorage.saveHostSession(res.session_id);
+        AppStorage.saveHostSession(res.session_id, code);
         if (password) AppStorage.saveHostPassword(password);
         currentCode = code;
         loadAdminPanel();
@@ -132,7 +129,7 @@ function _updateHeaderDisplay() {
 
 function _connectWS() {
     if (wsClient) wsClient.disconnect();
-    wsClient = new WSClient(currentCode, AppStorage.getHostSession());
+    wsClient = new WSClient(currentCode, AppStorage.getHostSession(currentCode));
     wsClient.connect();
     wsClient.on('result_update', () => _scheduleReload(true));
     // Another admin device can add, change, or delete a distance.
@@ -144,7 +141,8 @@ function _connectWS() {
     // The host can miss messages while the socket is closed. Load the results too.
     wsClient.on('authenticated', () => _scheduleReload(true, true));
     wsClient.on('session_rejected', _sessionEnded);
-    // A lane asks for a reset, or a lane password changes.
+    // A lane opens for the first time, asks for a reset, or its password changes.
+    wsClient.on('lane_created', () => _scheduleReload(false));
     wsClient.on('lane_reset_requested', () => _scheduleReload(false));
     wsClient.on('lane_session_reset', () => _scheduleReload(false));
 }
@@ -152,7 +150,7 @@ function _connectWS() {
 // The server ended the session, for example after a password change on another device.
 function _sessionEnded() {
     if (wsClient) wsClient.disconnect();
-    AppStorage.clearHostSession();
+    AppStorage.clearHostSession(currentCode);
     // The password can be old now (another device changed it). Do not show it again.
     AppStorage.clearHostPassword();
     document.getElementById('admin-screen').classList.add('hidden');
@@ -365,8 +363,11 @@ function csvField(s) {
 
 async function addDistance() {
     try {
+        // After a deletion, the next number can be the title of a different distance.
+        let number = currentDistances.length + 1;
+        while (currentDistances.some(distance => distance.title === `Distance ${number}`)) number++;
         // The server uses the shot count of the event.
-        await api.addDistance(currentCode, { title: `Distance ${currentDistances.length + 1}` });
+        await api.addDistance(currentCode, { title: `Distance ${number}` });
         await loadDistances();
     } catch (err) { alert(err.message); }
 }
@@ -719,6 +720,9 @@ async function saveSettings() {
     try {
         if (!Number.isInteger(laneCount) || laneCount < 1 || laneCount > 999)
             throw new Error('The number of lanes must be from 1 to 999.');
+        const isPublic = document.getElementById('setting-viewer-public').checked;
+        if (!isPublic && !viewerPw && !_viewerPasswordConfigured)
+            throw new Error('Enter a viewer password, or select public access for viewers.');
         const updates = {
             client_allow_add_participant: allowAdd,
             lane_count: laneCount
@@ -727,7 +731,7 @@ async function saveSettings() {
         if (hostPw) updates.host_password = hostPw;
         if (viewerPw) updates.viewer_password = viewerPw;
         // Remove the password only when one exists. The server ends the viewer sessions then.
-        else if (document.getElementById('setting-viewer-public').checked && _viewerPasswordConfigured) updates.viewer_password = '';
+        else if (isPublic && _viewerPasswordConfigured) updates.viewer_password = '';
 
         await api.updateProperties(currentCode, updates);
         if (hostPw) AppStorage.saveHostPassword(hostPw);
@@ -1005,7 +1009,7 @@ async function editDetailShot(shotNumber) {
         // Each series is in order from the highest to the lowest, like on the lane page.
         const ordered = sortSeries(shots, CONFIG.SERIES_SIZE, 'shot_number');
 
-        await api.replaceDistanceResults(code, participantId, distanceId, ordered, AppStorage.getHostSession());
+        await api.replaceDistanceResults(code, participantId, distanceId, ordered, AppStorage.getHostSession(code));
         await Promise.all([loadParticipants(), loadResults()]);
         if (_detailContext === detailContext && currentCode === code) {
             await openDetailModal(participantId, distanceId, participantName);
@@ -1031,7 +1035,7 @@ function _shotColorClass(score, isX) {
 
 function formatGroupTitle(arr) {
     const m = { male:'MEN', female:'WOMEN', unknown:'UNSPECIFIED', compound:'COMPOUND BOW', barebow:'BAREBOW', recurve:'RECURVE' };
-    return arr.filter(i => i !== 'unknown').map(i => m[i] || i).join(' - ');
+    return arr.filter(i => i !== 'unknown').map(i => m[i] || i).join(' - ') || m.unknown;
 }
 
 // ============================================================
@@ -1046,7 +1050,13 @@ async function importCSV(event) {
         return;
     }
     try {
-        const text = await file.text();
+        const bytes = await file.arrayBuffer();
+        let text;
+        // A different encoding would change the letters of the names without an error.
+        try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+        catch (err) {
+            throw new Error('The file is not in UTF-8. In the spreadsheet program, save it as "CSV UTF-8" and import it again.');
+        }
         if (!text.trim()) { alert('CSV is empty'); event.target.value = ''; return; }
 
         // Send the whole file to the backend in one request — server parses and validates
@@ -1160,9 +1170,10 @@ async function exportCSV() {
 function exitHost() {
     if (!confirm('Exit admin panel and clear session?')) return;
     // End the session on the server too. A failure (for example offline) does not stop the exit.
-    api.logout(currentCode, AppStorage.getHostSession()).catch(() => {});
-    AppStorage.clearEventCode('host');
-    AppStorage.clearHostSession();
+    api.logout(currentCode, AppStorage.getHostSession(currentCode)).catch(() => {});
+    AppStorage.clearHostSession(currentCode);
+    // Another tab can show a different event. Then keep its saved code.
+    if (AppStorage.getEventCode('host') === currentCode) AppStorage.clearEventCode('host');
     AppStorage.clearHostPassword();
     if (wsClient) wsClient.disconnect();
     location.href = 'index.html';
@@ -1218,8 +1229,10 @@ function _fallbackCopy(text, done) {
     ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;';
     document.body.appendChild(ta);
     ta.focus(); ta.select();
-    try { document.execCommand('copy'); done(); } catch (_) {}
+    let copied = false;
+    try { copied = document.execCommand('copy'); } catch (_) { copied = false; }
     document.body.removeChild(ta);
+    if (copied) done(); else alert(`Could not copy. Copy it by hand: ${text}`);
 }
 
 // Copy a lane password. The element shows "Copied" for a moment, and then the password again.

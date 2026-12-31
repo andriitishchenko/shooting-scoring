@@ -465,3 +465,63 @@ test('a host correction of another shot keeps the shot that the user selected', 
     await waitFor(async () => (await savedShots(s))[1] === 7, 'correction saved');
     assert.deepEqual(await savedShots(s), [9, 7, 7, 5]);
 });
+
+// Hold the answers of the state requests until the test lets them go.
+function holdState(b) {
+    const original = b.context.fetch;
+    let open;
+    const gate = new Promise(resolve => { open = resolve; });
+    let held = 0;
+    b.context.fetch = async (url, ...args) => {
+        const response = await original(url, ...args);
+        if (String(url).includes('/state/')) { held++; await gate; }
+        return response;
+    };
+    return { release: () => { b.context.fetch = original; open(); }, held: () => held };
+}
+
+test('a late state answer does not remove a shot that was saved meanwhile', async t => {
+    const s = await stack(t);
+    const b = s.makeClient();
+    await openScoring(s, b);
+    b.run('wsClient.disconnect()'); // No message starts a second load that would correct the screen.
+    await wait(150);
+    let finish;
+    const original = b.run('api.replaceDistanceResults.bind(api)');
+    b.context.__hold = new Promise(resolve => { finish = resolve; });
+    b.context.__send = original;
+    b.run('api.replaceDistanceResults = async (...args) => { await __hold; return __send(...args); }');
+    b.run('inputScore(10)');
+    // This request starts after the shot and before the end of the save.
+    const hold = holdState(b);
+    b.context.__context = b.run('_context()');
+    const refresh = b.run(`_refreshParticipantState(${s.participant}, __context)`);
+    await waitFor(() => hold.held() >= 1, 'the state answer without the shot waits');
+    finish();
+    await waitFor(async () => (await s.state()).shots.length === 1, 'the shot is saved');
+    await waitFor(() => b.run("AppStorage.getPendingResults('CNTR01', 1).length") === 0, 'the save ends');
+    hold.release();
+    await refresh;
+    assert.equal(b.run('results.length'), 1, 'the shot stays on the screen');
+    b.run('inputScore(8)');
+    await waitFor(async () => (await s.state()).shots.length === 2, 'the next score is the second shot');
+    assert.deepEqual((await s.state()).shots.map(shot => shot.score), [10, 8]);
+});
+
+test('a lane reset during the last save does not open the participants of no lane', async t => {
+    const s = await stack(t);
+    const b = s.makeClient();
+    await openScoring(s, b);
+    s.control.down = true;
+    b.run('inputScore(9)');
+    await waitFor(() => /waiting to sync/.test(b.get('save-status').textContent), 'the shot waits on the device');
+    let finish;
+    b.context.fetch = () => new Promise((resolve, reject) => { finish = () => reject(new TypeError('fetch failed')); });
+    const back = b.run('backToParticipants()');
+    await waitFor(() => finish, 'the save runs');
+    b.run('handleLaneSessionReset({ lane_number: 1 })');
+    finish();
+    await back;
+    assert.equal(b.visible(), 'lane-screen');
+    b.run('_stopLaneListWatch()');
+});

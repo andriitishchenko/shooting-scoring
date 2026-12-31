@@ -54,8 +54,8 @@ test('all API methods encode the event code in the URL path', async () => {
 test('renamed storage preserves existing browser keys and the native Storage constructor', () => {
     const b = browserContext();
     b.context.Storage = function NativeStorage() {};
-    b.storage.saveHostSession('saved-token');
-    assert.equal(b.values.get('host_session_id'), '"saved-token"');
+    b.storage.saveHostSession('saved-token', 'ABC123');
+    assert.equal(b.values.get('host_session_ABC123'), '"saved-token"');
     assert.equal(b.context.Storage.name, 'NativeStorage');
 });
 
